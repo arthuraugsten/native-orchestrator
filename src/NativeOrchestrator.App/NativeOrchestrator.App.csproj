@@ -8,6 +8,7 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <ProjectReference Include="..\NativeOrchestrator.Api\NativeOrchestrator.Api.csproj" />
     <ProjectReference Include="..\NativeOrchestrator.Core\NativeOrchestrator.Core.csproj" />
     <ProjectReference Include="..\NativeOrchestrator.Data.SqlServer\NativeOrchestrator.Data.SqlServer.csproj" />
   </ItemGroup>

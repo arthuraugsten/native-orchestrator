@@ -468,15 +468,19 @@ const DOCS = {
 
   diagrams: {
     assemblies: `flowchart LR
-  App["NativeOrchestrator.App<br/>API, ClientSaga, simulated ApiManagementService"] --> SqlServer
+  App["NativeOrchestrator.App<br/>example host: ClientSaga, simulated ApiManagementService"] --> SqlServer
   App --> Core
+  App --> Api
+  Api["NativeOrchestrator.Api<br/>AddApi, MapSagaEndpoints"] --> Core
   SqlServer["NativeOrchestrator.Data.SqlServer<br/>UseSqlServer, EF Core store, locking claim, migrations"] --> Core
   InMemory["NativeOrchestrator.Data.InMemory<br/>UseInMemoryStore"] --> Core
   Core["NativeOrchestrator.Core<br/>base classes, engine, scheduler, client, store contracts"]
   CoreTests["Core.Tests"] -.-> Core
   CoreTests -.-> InMemory
   SqlTests["Data.SqlServer.Tests<br/>Testcontainers"] -.-> SqlServer
-  SqlTests -.-> InMemory`,
+  SqlTests -.-> InMemory
+  ApiTests["Api.Tests<br/>TestServer"] -.-> Api
+  ApiTests -.-> InMemory`,
 
     hierarchy: `classDiagram
   direction TB
@@ -772,6 +776,8 @@ const DOCS = {
   types: [
     { name: "SagaWorker", asm: "Core", kind: "class", vis: "internal", role: "Hosted service: claims due sagas and runs them", deps: ["SagaRegistry", "ISagaWorkQueue", "SagaEngine", "ISagaStoreInitializer", "SagaWorkSignal", "TimeProvider"], root: true },
     { name: "SagaScheduler", asm: "Core", kind: "class", vis: "internal", role: "Hosted service: starts sagas on CRON schedules", deps: ["SagaScheduleRegistry", "ISagaClient", "SagaScheduleOptions", "CronExpression", "SagaDiagnostics", "TimeProvider"], root: true },
+    { name: "SagaEndpoints", asm: "Api", kind: "class", vis: "internal", role: "The handlers MapSagaEndpoints maps: start, read, history, cancel", deps: ["ISagaClient"], root: true },
+    { name: "SagaApiJsonOptionsSetup", asm: "Api", kind: "class", vis: "internal", role: "Registered by AddApi: adds the API bodies' source-generated JSON to the host", deps: [], root: true },
     { name: "ISagaClient", asm: "Core", kind: "interface", vis: "public", role: "Starts, reads and cancels sagas", impl: ["SagaClient"], root: true },
     { name: "SagaClient", asm: "Core", kind: "class", vis: "internal", role: "Validates data, creates the row, wakes the worker", deps: ["SagaRegistry", "SagaOptions", "ISagaRepository", "SagaWorkSignal", "TimeProvider"] },
     { name: "SagaEngine", asm: "Core", kind: "class", vis: "internal", role: "Runs one claimed saga: steps, saves, hooks", deps: ["SagaRegistry", "ISagaWorkQueue", "SagaStepExecutor", "CompensationRunner", "LeaseKeeper", "SagaOptions", "ISagaLifecycleObserver", "SagaDiagnostics", "TimeProvider"] },
@@ -1062,11 +1068,13 @@ const DOCS = {
       id: "start",
       group: "Run",
       title: "Start, read and cancel",
-      summary: "ISagaClient starts sagas (typed or JSON data), reads their snapshot and history, and requests cancellation. The app exposes it over HTTP.",
+      summary: "ISagaClient starts sagas (typed or JSON data), reads their snapshot and history, and requests cancellation. NativeOrchestrator.Api exposes it over HTTP.",
       points: [
         "A correlation ID makes the start idempotent: the same ID returns the existing saga (Outcome Duplicate).",
         "SagaStartResult.Outcome is Created, Duplicate or AlreadyRunning; SagaId is the new or existing saga.",
         "CancelAsync returns Requested, AlreadyRequested, NotCancellable or NotFound.",
+        "AddApi() and app.MapSagaEndpoints() add the HTTP API to any ASP.NET Core app. Mapping without AddApi() fails at startup.",
+        "The endpoints are open by default. MapSagaEndpoints returns the /sagas route group, for RequireAuthorization and other conventions.",
       ],
       code: [
         { label: "From code", lang: "cs", code: `var result = await sagaClient.StartAsync(ClientSaga.Name, data, correlationId: "client-manual-1");
@@ -1076,6 +1084,17 @@ if (result.Outcome == SagaStartOutcome.AlreadyRunning)
 var snapshot = await sagaClient.GetAsync(result.SagaId);
 var history = await sagaClient.GetHistoryAsync(result.SagaId);
 var cancel = await sagaClient.CancelAsync(result.SagaId);` },
+        { label: "Program.cs", lang: "cs", code: `builder.Services.AddSagaOrchestrator(configuration.GetSection("SagaOrchestrator"))
+  .AddSaga<ClientSaga, ClientSagaData>(ClientSaga.Name)
+  .UseSqlServer(
+    configuration.GetSection("SagaOrchestrator:SqlServer"),
+    sql => sql.ConnectionString = configuration.GetConnectionString("Sagas") ?? "")
+  .AddApi();
+
+var app = builder.Build();
+
+// Needs the host's authentication and authorization services.
+app.MapSagaEndpoints().RequireAuthorization();` },
         { label: "HTTP API", lang: "http", code: `POST /sagas/client
 Content-Type: application/json
 

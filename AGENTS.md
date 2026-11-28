@@ -22,7 +22,7 @@ workflow engine (no Durable Task, MassTransit or Temporal).
 | 6   | Base classes with many concrete classes                                     | `Saga<TData>`, `SagaStep<TData>`, `PollingSagaStep`, `HttpSagaStep`, `HttpPollingSagaStep`. The app's `ClientSaga` has two `PollingSagaStep`s that call `IApiManagementService`.                                                                                                                                                                                          |
 | 7   | Customisable                                                                | Hooks on `Saga<TData>`; replaceable `IRetryPolicy`, `IBackoffStrategy`, `ISagaSerializer`, store and `TimeProvider`; `ISagaLifecycleObserver`; options per saga and per step.                                                                                                                                                           |
 | 8   | Code in a folder called `NativeOrchestrator`                                | This folder, with its own solution. It is self-contained so it can move to its own repository.                                                                                                                                                                                                                                          |
-| 9   | Base classes in a separate class library from the app                       | `NativeOrchestrator.Core` (plus the `NativeOrchestrator.Data.*` providers) is separate from `NativeOrchestrator.App`.                                                                                                                                                                                                                   |
+| 9   | Base classes in a separate class library from the app                       | `NativeOrchestrator.Core` (plus `NativeOrchestrator.Api` and the `NativeOrchestrator.Data.*` providers) is separate from `NativeOrchestrator.App`.                                                                                                                                                                                                                   |
 | —   | Resilience with Microsoft's package, not Polly (Polly's licensing change)   | `AddStandardResilienceHandler()` from `Microsoft.Extensions.Http.Resilience`. A build guard caps Polly (see [Decisions](#decisions)).                                                                                                                                                                                                   |
 
 ## Decisions
@@ -33,6 +33,7 @@ Each line is a deliberate choice. Change one only on purpose, and update this ta
 | --------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | Solution              | Separate `NativeOrchestrator.slnx`; central package versions; warnings as errors; code style enforced in the build                                                                                                                                                                                                          | Independent of the Durable Functions pilot it started next to.                                                                                                                                                                                         |
 | Hosting               | One ASP.NET Core process runs the HTTP API and the worker. `WorkerEnabled: false` turns the worker off.                                                                                                                                                                                                                     | Simplest to deploy. Any number of instances share the database.                                                                                                                                                                                        |
+| HTTP API              | Its own library, `NativeOrchestrator.Api` (Core + the ASP.NET Core framework): `AddApi()` on the builder, `MapSagaEndpoints()` on the app, which returns the fixed `/sagas` route group. Mapping without `AddApi` throws. Status URLs are the path base plus `/sagas/{id}`. The API brings its own source-generated JSON; authorization, problem details and health checks stay with the host. | The libraries work like an SDK: a host adds the API in two lines, keeps control of security and app-wide behaviour, and Core stays web-free. |
 | Triggers              | HTTP (`POST /sagas/{type}`) and CRON schedules declared at setup (`AddSchedule`).                                                                                                                                                                                                                                           | Agreed scope. Queue triggers are a possible follow-up.                                                                                                                                                                                                 |
 | Persistence           | One project per provider, `NativeOrchestrator.Data.{Provider}`, referencing Core only. SQL Server uses EF Core internally: one short-lived `DbContext` per operation through `IDbContextFactory`. Only `UseSqlServer`, `SqlServerSagaStoreOptions` and the health check are public.                                         | Core stays database-agnostic. Each provider picks its own data access (EF Core, ADO.NET, Dapper), and consumers get only the packages of the provider they use. No connection stays open while a saga waits.                                           |
 | In-memory store       | `NativeOrchestrator.Data.InMemory` (`UseInMemoryStore()`), outside Core. Core's tests reference it, never SQL Server.                                                                                                                                                                                                       | Core ships no store. Engine tests stay fast and need no database.                                                                                                                                                                                      |
@@ -61,7 +62,7 @@ Each line is a deliberate choice. Change one only on purpose, and update this ta
 | HTTP resilience       | Two layers: Microsoft's standard resilience handler per named client (seconds), and the engine's durable retries (minutes to days). POST is retried too, which is safe thanks to idempotency keys.                                                                                                                          | Short blips don't cost a saga retry; long outages don't hold calls open.                                                                                                                                                                               |
 | Polly                 | No direct Polly references. `Directory.Build.targets` fails the build on a direct reference or a transitive Polly above `MaxAllowedPollyVersion` (8.4.2, from `Microsoft.Extensions.Resilience` 11.0.1).                                                                                                                    | The user's licensing concern. Microsoft's package still depends on Polly.Core, so the guard makes any upgrade a conscious decision.                                                                                                                    |
 | Serialization         | System.Text.Json, web defaults, source-generated contexts first (`ConfigureSerializer`), reflection as fallback.                                                                                                                                                                                                            | Fast and trimming-friendly.                                                                                                                                                                                                                            |
-| Namespaces            | Flat per project: `NativeOrchestrator` (Core public API, and every provider's `Use…`/`Add…` extensions), `NativeOrchestrator.Data.SqlServer`, `NativeOrchestrator.Data.InMemory`; DI extensions in `Microsoft.Extensions.DependencyInjection` / `NativeOrchestrator`. Core folders group by scope (Sagas, Steps, Leasing…). | One `using` for consumers.                                                                                                                                                                                                                             |
+| Namespaces            | Flat per project: `NativeOrchestrator` (Core public API, and every provider's and the API's `Use…`/`Add…`/`Map…` extensions), `NativeOrchestrator.Api` (API bodies), `NativeOrchestrator.Data.SqlServer`, `NativeOrchestrator.Data.InMemory`; DI extensions in `Microsoft.Extensions.DependencyInjection` / `NativeOrchestrator`. Core folders group by scope (Sagas, Steps, Leasing…). | One `using` for consumers.                                                                                                                                                                                                                             |
 | Saga hooks visibility | `Configure`, `Validate`, `OnCompletedAsync`, `OnFailedAsync` are `protected`; the runtime calls them through `internal Invoke*` wrappers.                                                                                                                                                                                   | `protected internal` breaks overrides in assemblies that see internals (the tests).                                                                                                                                                                    |
 | Tests                 | xUnit v3 on Microsoft.Testing.Platform. Engine tests on `FakeTimeProvider` with no worker (`SagaTestHost` jumps the clock). Store contract tests shared by every store. SQL Server through **Testcontainers**, skipped with a reason when Docker isn't available.                                                           | Fast, deterministic tests for multi-day sagas, and the real database for the store.                                                                                                                                                                    |
 
@@ -93,14 +94,16 @@ src/
     Serialization/       ISagaSerializer, SystemTextJsonSagaSerializer, SagaSerializerOptions
     Observability/       SagaLog, SagaDiagnostics, ISagaLifecycleObserver
     DependencyInjection/ AddSagaOrchestrator, SagaOrchestratorBuilder, SagaOrchestratorOptions
+  NativeOrchestrator.Api/                   # AddApi, MapSagaEndpoints, request/response records, handlers (internal)
   NativeOrchestrator.Data.InMemory/         # InMemorySagaStore, UseInMemoryStore (tests and local experiments)
   NativeOrchestrator.Data.SqlServer/        # UseSqlServer, options, health check, SqlServerClaimStrategy
     EntityFrameworkCore/  SagaDbContext, mapping (Model/), EntityFrameworkSagaStore, claim strategies (internal)
     Migrations/
-  NativeOrchestrator.App/                   # API, ClientSaga + schedule, ApiManagementService (in-memory simulation), observer
+  NativeOrchestrator.App/                   # example host: ClientSaga + schedule, ApiManagementService (in-memory simulation), observer
 tests/
-  Shared/                                   # SagaStoreContractTests, SagaTestHost, ScriptedSaga (linked into both projects)
+  Shared/                                   # SagaStoreContractTests, SagaTestHost, ScriptedSaga (linked into the Core and SQL Server test projects)
   NativeOrchestrator.Core.Tests/
+  NativeOrchestrator.Api.Tests/             # TestServer + in-memory store
   NativeOrchestrator.Data.SqlServer.Tests/  # Testcontainers
 ```
 
@@ -132,7 +135,8 @@ update [`docs/index.html`](docs/index.html) in the same change (rule 12).
 - Private fields `_camelCase`, never `this.`. Private static fields and constants PascalCase.
 - One-line guard clauses have no braces.
 - A blank line after a block's closing brace before the next statement (IDE2003).
-- One type per file (private nested types and test helpers excepted).
+- One type per file (private nested types and test helpers excepted). In the API, the request and response records sit
+  at the top of the endpoint file that uses them.
 - Public members of the libraries have XML docs (`GenerateDocumentationFile`).
 - Validate public arguments with `ArgumentNullException.ThrowIfNull` / `ArgumentException.ThrowIfNullOrWhiteSpace`.
 - Logging goes through `[LoggerMessage]` methods (`SagaLog` in Core).
@@ -176,6 +180,9 @@ update [`docs/index.html`](docs/index.html) in the same change (rule 12).
 - **Add a kind of step:** a base class in its own folder under `Core/Steps/` deriving from `SagaStep<TData>` (as
   `Steps/Polling/PollingSagaStep` does).
   Engine changes are only needed if it needs a new `StepResult` kind.
+- **Add an endpoint:** a handler in `Api/SagaEndpoints.cs`, with its request and response records at the top of that file (add them
+  to `SagaApiJsonContext`); tests in
+  `NativeOrchestrator.Api.Tests`, the README table, and demo requests in the `.http` file.
 - **Add an option:** a property on the options class, a check in its validator, README configuration docs, tests for
   precedence and validation.
 - **Add a store:** a `NativeOrchestrator.Data.{Provider}` project that references Core only and implements both
@@ -199,13 +206,13 @@ Ordered by what to do first. Items marked **(gap)** are gaps in the current impl
 - [ ] **(gap)** An unknown saga type is put off by `UnknownSagaTypeRetryDelay`.
 - [ ] **(gap)** `ISagaLifecycleObserver` receives every saved event once, and a failing observer doesn't affect the saga.
 - [ ] **(gap)** App tests with `Microsoft.AspNetCore.Mvc.Testing` (`WebApplicationFactory`) and a Testcontainers SQL
-      Server: API status codes, a full run through the simulated `ApiManagementService`, and options validation at startup.
+      Server: a full run through the simulated `ApiManagementService`, and options validation at startup.
 - [ ] Chaos test: kill an instance during a step; another instance finishes the saga after the lease expires.
 - [ ] Load test of claim throughput with several workers (for tuning `MaxConcurrency`, `ScanInterval` and indexes).
 
 ### 2. Before production
 
-- [ ] **Authentication and authorization** on `/sagas` (for example, JWT bearer with policies per saga type). The API is open today.
+- [ ] **Authentication and authorization** on `/sagas` (for example, JWT bearer with policies per saga type), applied to the group `MapSagaEndpoints` returns. The app's API is open today.
 - [ ] **Secrets:** the connection string from environment variables, user secrets or a key vault. `appsettings.Development.json`
       has the local Docker password only.
 - [ ] **Real external systems:** replace the in-memory `ApiManagementService` with an `IApiManagementService` that
