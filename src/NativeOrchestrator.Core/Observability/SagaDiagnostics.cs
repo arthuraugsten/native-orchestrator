@@ -26,9 +26,11 @@ internal sealed class SagaDiagnostics : IDisposable
   public static Activity? StartRun(SagaRecord saga)
   {
     var activity = Source.StartActivity("saga.run");
+
     activity?.SetTag("saga.id", saga.Id);
     activity?.SetTag("saga.type", saga.SagaType);
     activity?.SetTag("saga.status", saga.Status.ToString());
+
     return activity;
   }
 
@@ -40,6 +42,7 @@ internal sealed class SagaDiagnostics : IDisposable
       { "step.name", stepName },
       { "outcome", outcome },
     };
+
     _steps.Add(1, tags);
     _stepDuration.Record(duration.TotalMilliseconds, tags);
   }

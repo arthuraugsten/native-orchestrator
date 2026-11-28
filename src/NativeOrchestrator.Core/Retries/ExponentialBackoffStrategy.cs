@@ -19,7 +19,9 @@ public sealed class ExponentialBackoffStrategy : IBackoffStrategy
 
     if (!options.UseJitter)
       return delay;
+
     var half = delay / 2;
+
     return half + half * Random.Shared.NextDouble();
   }
 }

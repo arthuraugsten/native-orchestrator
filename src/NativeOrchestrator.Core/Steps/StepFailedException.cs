@@ -11,6 +11,5 @@ public sealed class StepFailedException : Exception
   /// <param name="innerException">The cause, if any.</param>
   public StepFailedException(string message, Exception? innerException = null)
     : base(message, innerException)
-  {
-  }
+  { }
 }

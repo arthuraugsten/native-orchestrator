@@ -11,10 +11,7 @@ public sealed class SagaConcurrencyException : Exception
   /// <param name="message">What happened.</param>
   /// <param name="innerException">The store's exception, if any.</param>
   public SagaConcurrencyException(Guid sagaId, string message, Exception? innerException = null)
-    : base(message, innerException)
-  {
-    SagaId = sagaId;
-  }
+    : base(message, innerException) => SagaId = sagaId;
 
   /// <summary>The saga's identifier.</summary>
   public Guid SagaId { get; }

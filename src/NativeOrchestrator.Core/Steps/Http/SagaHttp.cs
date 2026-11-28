@@ -14,12 +14,16 @@ public static class SagaHttp
   public static void ThrowIfFailed(HttpResponseMessage response)
   {
     ArgumentNullException.ThrowIfNull(response);
+
     if (response.IsSuccessStatusCode)
       return;
+
     var code = (int)response.StatusCode;
     var message = $"{response.RequestMessage?.Method} {response.RequestMessage?.RequestUri} returned {code} {response.ReasonPhrase}.";
+
     if (code is 408 or 429 or >= 500)
       throw new HttpRequestException(message, null, response.StatusCode);
+
     throw new StepFailedException(message);
   }
 }

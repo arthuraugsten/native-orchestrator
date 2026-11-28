@@ -71,10 +71,12 @@ internal sealed class CompensationRunner
     {
       run.Record(SagaEventType.CompensationRetryScheduled, step.Name, run.Truncate($"Attempt {step.CompensationAttempt} failed: {error.Message}"));
       run.WaitUntil(run.Now + decision.Delay);
+
       return RunOutcome.Wait;
     }
 
     MarkFailed(run, step, $"Compensating step '{step.Name}' failed after {step.CompensationAttempt} attempts: {error.Message}");
+
     return RunOutcome.Continue;
   }
 

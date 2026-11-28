@@ -38,6 +38,7 @@ public sealed class SagaOrchestratorBuilder
     name ??= DefaultName(typeof(TSaga));
     if (string.IsNullOrWhiteSpace(name) || name.Length > MaxSagaNameLength)
       throw new ArgumentException($"Saga names must be 1 to {MaxSagaNameLength} characters ('{name}').", nameof(name));
+
     if (!_sagaNames.Add(name))
       throw new InvalidOperationException($"A saga named '{name}' is already registered. Pass a different name to AddSaga.");
 
@@ -46,9 +47,11 @@ public sealed class SagaOrchestratorBuilder
       options.Configure(configure);
     if (_configuration is not null)
       options.Bind(_configuration.GetSection("Sagas").GetSection(name));
+
     options.ValidateOnStart();
 
     Services.AddSingleton(new SagaRegistration(name, typeof(TSaga), services => new SagaRuntime<TSaga, TData>(name, services)));
+
     return this;
   }
 

@@ -53,8 +53,10 @@ internal sealed class SagaRun
   public void BeginCompensation(SagaFailureKind kind, string? stepName, string error)
   {
     error = Truncate(error);
+
     Saga.BeginCompensation(kind, stepName, error, Now);
     Record(SagaEventType.CompensationStarted, stepName, $"{kind}: {error}");
+
     SagaLog.SagaCompensating(_logger, Saga.Id, Saga.SagaType, kind, error);
   }
 

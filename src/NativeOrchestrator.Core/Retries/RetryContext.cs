@@ -7,10 +7,4 @@ namespace NativeOrchestrator;
 /// <param name="Exception">What the step threw.</param>
 /// <param name="Options">The step's effective retry options.</param>
 /// <param name="IsCompensation">Whether the failure is in the step's compensation.</param>
-public readonly record struct RetryContext(
-  string SagaType,
-  string StepName,
-  int FailureCount,
-  Exception Exception,
-  RetryOptions Options,
-  bool IsCompensation);
+public readonly record struct RetryContext(string SagaType, string StepName, int FailureCount, Exception Exception, RetryOptions Options, bool IsCompensation);

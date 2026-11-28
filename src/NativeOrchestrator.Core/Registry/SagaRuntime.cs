@@ -58,6 +58,7 @@ internal sealed class SagaRuntime<TSaga, TData> : ISagaRuntime
   {
     if (data is not TData value)
       throw new ArgumentException($"Saga '{Name}' takes {typeof(TData).Name} data, not {typeof(T).Name}.", nameof(data));
+
     return Prepare(value, services);
   }
 
@@ -75,6 +76,7 @@ internal sealed class SagaRuntime<TSaga, TData> : ISagaRuntime
     {
       var result = await instance.ExecuteAsync(context, cancellationToken).ConfigureAwait(false)
         ?? throw new InvalidOperationException($"Step '{definition.Name}' returned null. Return a StepResult.");
+
       if (result.Kind != StepResultKind.Failure)
       {
         saga.UpdateData(_serializer.Serialize(data));
@@ -102,6 +104,7 @@ internal sealed class SagaRuntime<TSaga, TData> : ISagaRuntime
     try
     {
       await instance.CompensateAsync(context, cancellationToken).ConfigureAwait(false);
+
       saga.UpdateData(_serializer.Serialize(data));
       step.UpdateState(context.StateJson);
     }
@@ -123,19 +126,21 @@ internal sealed class SagaRuntime<TSaga, TData> : ISagaRuntime
     }
 
     var failure = new SagaFailure(saga.FailureKind ?? SagaFailureKind.StepFailed, saga.FailureStep, saga.Error ?? "");
+
     await instance.InvokeOnFailedAsync(context, failure, cancellationToken).ConfigureAwait(false);
   }
 
   private string Prepare(TData data, IServiceProvider services)
   {
     var error = CreateSaga(services).InvokeValidate(data);
+
     if (error is not null)
       throw new ArgumentException(error);
+
     return _serializer.Serialize(data);
   }
 
-  private static TSaga CreateSaga(IServiceProvider services) =>
-    ActivatorUtilities.GetServiceOrCreateInstance<TSaga>(services);
+  private static TSaga CreateSaga(IServiceProvider services) => ActivatorUtilities.GetServiceOrCreateInstance<TSaga>(services);
 
   private static async ValueTask DisposeAsync(object instance)
   {

@@ -16,6 +16,7 @@ internal static class StepInvoker
   {
     using var timeout = new CancellationTokenSource(executionTimeout, timeProvider);
     using var linked = CancellationTokenSource.CreateLinkedTokenSource(runToken, timeout.Token);
+
     try
     {
       await call(linked.Token).ConfigureAwait(false);

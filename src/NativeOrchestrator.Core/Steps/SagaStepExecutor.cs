@@ -69,20 +69,27 @@ internal sealed class SagaStepExecutor
     {
       case StepResultKind.Success:
         _diagnostics.RecordStep(saga.SagaType, step.Name, "succeeded", elapsed);
+
         step.Succeed(run.Now);
         saga.MoveToNextStep();
+
         run.Record(SagaEventType.StepSucceeded, step.Name);
+
         return RunOutcome.Continue;
 
       case StepResultKind.Poll:
         _diagnostics.RecordStep(saga.SagaType, step.Name, "polled", elapsed);
+
         var checkCount = step.RecordCheck();
         if (checkCount == 1)
           run.Record(SagaEventType.StepWaiting, step.Name);
+
         var delay = result.Delay is { } requested
           ? Min(requested, options.Polling.MaxDelay)
           : _backoff.GetDelay(checkCount, options.Polling);
+
         run.WaitUntil(Min(run.Now + delay, deadline));
+
         return RunOutcome.Wait;
 
       default:
@@ -96,12 +103,15 @@ internal sealed class SagaStepExecutor
     var saga = run.Saga;
     var attempt = step.RecordTransientFailure(run.Truncate(error.Message));
     var decision = _retryPolicy.Evaluate(new RetryContext(saga.SagaType, step.Name, attempt, error, options.Retry, false));
+
     if (!decision.ShouldRetry)
       return FailStep(run, step, options, SagaFailureKind.StepFailed, $"Step '{step.Name}' failed after {step.Attempt} attempts: {error.Message}");
 
     SagaLog.StepRetrying(_logger, error, step.Name, saga.Id, step.Attempt, decision.Delay);
+
     run.Record(SagaEventType.StepRetryScheduled, step.Name, run.Truncate($"Attempt {step.Attempt} failed: {error.Message}"));
     run.WaitUntil(Min(run.Now + decision.Delay, deadline));
+
     return RunOutcome.Wait;
   }
 
@@ -110,12 +120,14 @@ internal sealed class SagaStepExecutor
     error = run.Truncate(error);
     step.Fail(error, run.Now);
     run.Record(kind == SagaFailureKind.StepTimedOut ? SagaEventType.StepTimedOut : SagaEventType.StepFailed, step.Name, error);
+
     SagaLog.StepFailed(_logger, step.Name, run.Saga.Id, error);
 
     if (options.ContinueOnError)
       run.Saga.MoveToNextStep();
     else
       run.BeginCompensation(kind, step.Name, error);
+
     return RunOutcome.Continue;
   }
 
