@@ -1,11 +1,13 @@
 <Solution>
   <Folder Name="/src/">
+    <Project Path="src/NativeOrchestrator.Api/NativeOrchestrator.Api.csproj" />
     <Project Path="src/NativeOrchestrator.Core/NativeOrchestrator.Core.csproj" />
     <Project Path="src/NativeOrchestrator.Data.InMemory/NativeOrchestrator.Data.InMemory.csproj" />
     <Project Path="src/NativeOrchestrator.Data.SqlServer/NativeOrchestrator.Data.SqlServer.csproj" />
     <Project Path="src/NativeOrchestrator.App/NativeOrchestrator.App.csproj" />
   </Folder>
   <Folder Name="/tests/">
+    <Project Path="tests/NativeOrchestrator.Api.Tests/NativeOrchestrator.Api.Tests.csproj" />
     <Project Path="tests/NativeOrchestrator.Core.Tests/NativeOrchestrator.Core.Tests.csproj" />
     <Project Path="tests/NativeOrchestrator.Data.SqlServer.Tests/NativeOrchestrator.Data.SqlServer.Tests.csproj" />
   </Folder>

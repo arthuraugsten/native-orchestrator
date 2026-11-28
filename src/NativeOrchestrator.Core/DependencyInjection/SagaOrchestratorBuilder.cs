@@ -167,6 +167,7 @@ public sealed class SagaOrchestratorBuilder
   public SagaOrchestratorBuilder ConfigureSerializer(Action<JsonSerializerOptions> configure)
   {
     ArgumentNullException.ThrowIfNull(configure);
+
     Services.Configure<SagaSerializerOptions>(options => configure(options.SerializerOptions));
 
     return this;

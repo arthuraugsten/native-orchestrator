@@ -1,6 +1,5 @@
 using NativeOrchestrator;
 using NativeOrchestrator.App;
-using NativeOrchestrator.App.Api;
 using NativeOrchestrator.App.ApiManagement;
 using NativeOrchestrator.App.Observability;
 using NativeOrchestrator.App.Sagas.Client;
@@ -8,7 +7,6 @@ using NativeOrchestrator.App.Sagas.Client;
 var builder = WebApplication.CreateBuilder(args);
 var configuration = builder.Configuration;
 
-builder.Services.ConfigureHttpJsonOptions(options => options.SerializerOptions.TypeInfoResolverChain.Insert(0, AppJsonContext.Default));
 builder.Services.AddProblemDetails();
 
 builder.Services.AddSagaOrchestrator(configuration.GetSection("SagaOrchestrator"))
@@ -26,7 +24,8 @@ builder.Services.AddSagaOrchestrator(configuration.GetSection("SagaOrchestrator"
     configuration.GetSection("SagaOrchestrator:SqlServer"),
     sql => sql.ConnectionString = configuration.GetConnectionString("Sagas") ?? "")
   .ConfigureSerializer(json => json.TypeInfoResolverChain.Insert(0, AppJsonContext.Default))
-  .AddObserver<LoggingSagaObserver>();
+  .AddObserver<LoggingSagaObserver>()
+  .AddApi();
 
 builder.Services.AddApiManagement(configuration.GetSection("ApiManagement"));
 builder.Services.AddHealthChecks().AddSqlServerSagaStore();

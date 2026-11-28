@@ -18,13 +18,15 @@ change is saved to a database, so a saga can run for days and survive restarts a
 | Project | Kind | What it holds |
 | --- | --- | --- |
 | `src/NativeOrchestrator.Core` | class library | Base classes (`Saga<TData>`, `SagaStep<TData>`, `PollingSagaStep<TData, TOperation>`, `HttpSagaStep<TData>`, `HttpPollingSagaStep<TData>`), the engine, the worker, `ISagaClient`, options, retry and backoff policies, and the store contracts (`ISagaRepository`, `ISagaWorkQueue`, `SagaRecord`). No database code. |
+| `src/NativeOrchestrator.Api` | class library | The HTTP API: `AddApi()` and `MapSagaEndpoints()`, which start, read and cancel sagas. |
 | `src/NativeOrchestrator.Data.SqlServer` | class library | The SQL Server store: `UseSqlServer(...)`, its health check, the migrations and a locking claim query. Built on EF Core, which stays internal. |
 | `src/NativeOrchestrator.Data.InMemory` | class library | `UseInMemoryStore()`: a store in memory, for tests and local experiments. |
-| `src/NativeOrchestrator.App` | ASP.NET Core app | The orchestrator service: HTTP API, worker, the scheduled `client` saga and `IApiManagementService`, simulated in memory. |
+| `src/NativeOrchestrator.App` | ASP.NET Core app | The orchestrator service, an example host of the libraries: HTTP API, worker, the scheduled `client` saga and `IApiManagementService`, simulated in memory. |
 | `tests/NativeOrchestrator.Core.Tests` | xUnit v3 | Engine, polling, retries, compensation, options and worker, on a fake clock. |
+| `tests/NativeOrchestrator.Api.Tests` | xUnit v3 | The endpoints over HTTP, on an in-process test server with the in-memory store. |
 | `tests/NativeOrchestrator.Data.SqlServer.Tests` | xUnit v3 | The store contract and the engine against SQL Server in a Testcontainers container. |
 
-`tests/Shared` holds the store contract tests and test helpers, compiled into both test projects.
+`tests/Shared` holds the store contract tests and test helpers, compiled into the Core and SQL Server test projects.
 
 **Interactive docs:** open [`docs/index.html`](docs/index.html) in a browser for the design principles, workflows,
 activity diagrams, the class dependency tree and an example for every feature.
@@ -46,6 +48,26 @@ operations go to `ApiManagementService`, which keeps them in memory and finishes
 seconds (`ApiManagement:MaxDuration`).
 
 ### HTTP API
+
+`NativeOrchestrator.Api` adds these endpoints to any ASP.NET Core app:
+
+```csharp
+builder.Services.AddProblemDetails();
+builder.Services.AddSagaOrchestrator(configuration.GetSection("SagaOrchestrator"))
+  // sagas and a store
+  .AddApi();
+
+var app = builder.Build();
+app.MapSagaEndpoints();
+```
+
+The endpoints are **open to anyone** unless you secure them. `MapSagaEndpoints` returns the `/sagas` route group, so
+conventions apply to all four: `app.MapSagaEndpoints().RequireAuthorization()` (with authentication and authorization
+set up by the host). Status URLs are the request's path base plus `/sagas/{id}`, so map the endpoints on the
+application, not inside another group. Call it once: the endpoint names are unique. Without `AddApi()` it fails at startup.
+Exception handling, problem details and health checks stay with the host.
+
+The endpoints (`/health` is the app's own):
 
 | Request | Answer |
 | --- | --- |
@@ -280,7 +302,7 @@ build if a project references Polly directly, or if a Polly version above `MaxAl
 - **Traces:** an `ActivitySource` named `SagaOrchestrator`, one span per run.
 - **Metrics:** a `Meter` named `SagaOrchestrator` with `sagaorchestrator.steps`, `sagaorchestrator.step.duration`
   and `sagaorchestrator.sagas.finished`.
-- **History:** a per-saga timeline, exposed at `GET /sagas/{id}/history`.
+- **History:** a per-saga timeline, read with `ISagaClient.GetHistoryAsync` or `GET /sagas/{id}/history`.
 
 ## Development
 
