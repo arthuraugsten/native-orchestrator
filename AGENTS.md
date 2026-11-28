@@ -22,7 +22,7 @@ workflow engine (no Durable Task, MassTransit or Temporal).
 | 6   | Base classes with many concrete classes                                     | `Saga<TData>`, `SagaStep<TData>`, `PollingSagaStep`, `HttpSagaStep`, `HttpPollingSagaStep`. The app's `ClientSaga` has two `PollingSagaStep`s that call `IApiManagementService`.                                                                                                                                                                                          |
 | 7   | Customisable                                                                | Hooks on `Saga<TData>`; replaceable `IRetryPolicy`, `IBackoffStrategy`, `ISagaSerializer`, store and `TimeProvider`; `ISagaLifecycleObserver`; options per saga and per step.                                                                                                                                                           |
 | 8   | Code in a folder called `NativeOrchestrator`                                | This folder, with its own solution. It is self-contained so it can move to its own repository.                                                                                                                                                                                                                                          |
-| 9   | Base classes in a separate class library from the app                       | `NativeOrchestrator.Core` (plus `NativeOrchestrator.Api` and the `NativeOrchestrator.Data.*` providers) is separate from `NativeOrchestrator.App`.                                                                                                                                                                                                                   |
+| 9   | Base classes in a separate class library from the app                       | `NativeOrchestrator.Core` (plus `NativeOrchestrator.Api` and the `NativeOrchestrator.Data.*` providers) is separate from `NativeOrchestrator.SampleApp`.                                                                                                                                                                                                             |
 | —   | Resilience with Microsoft's package, not Polly (Polly's licensing change)   | `AddStandardResilienceHandler()` from `Microsoft.Extensions.Http.Resilience`. A build guard caps Polly (see [Decisions](#decisions)).                                                                                                                                                                                                   |
 
 ## Decisions
@@ -99,7 +99,7 @@ src/
   NativeOrchestrator.Data.SqlServer/        # UseSqlServer, options, health check, SqlServerClaimStrategy
     EntityFrameworkCore/  SagaDbContext, mapping (Model/), EntityFrameworkSagaStore, claim strategies (internal)
     Migrations/
-  NativeOrchestrator.App/                   # example host: ClientSaga + schedule, ApiManagementService (in-memory simulation), observer
+  NativeOrchestrator.SampleApp/             # example host: ClientSaga + schedule, ApiManagementService (in-memory simulation), observer
 tests/
   Shared/                                   # SagaStoreContractTests, SagaTestHost, ScriptedSaga (linked into the Core and SQL Server test projects)
   NativeOrchestrator.Core.Tests/
@@ -115,7 +115,7 @@ Prerequisites: the .NET 11 SDK (`global.json`), and Docker for the SQL Server te
 dotnet build NativeOrchestrator.slnx
 dotnet test --solution NativeOrchestrator.slnx
 dotnet format whitespace NativeOrchestrator.slnx --verify-no-changes
-docker compose up -d && dotnet run --project src/NativeOrchestrator.App       # http://localhost:5080
+docker compose up -d && dotnet run --project src/NativeOrchestrator.SampleApp  # http://localhost:5080
 dotnet tool restore && dotnet ef migrations add <Name> --project src/NativeOrchestrator.Data.SqlServer
 ```
 

@@ -12,8 +12,8 @@
     <MaxAllowedPollyVersion>8.4.2</MaxAllowedPollyVersion>
   </PropertyGroup>
 
-  <!-- Libraries document their public API; the app and test projects don't. -->
-  <PropertyGroup Condition="!$(MSBuildProjectName.EndsWith('.App')) And !$(MSBuildProjectName.EndsWith('.Tests'))">
+  <!-- Libraries document their public API; the sample app and test projects don't. -->
+  <PropertyGroup Condition="!$(MSBuildProjectName.EndsWith('.SampleApp')) And !$(MSBuildProjectName.EndsWith('.Tests'))">
     <GenerateDocumentationFile>true</GenerateDocumentationFile>
   </PropertyGroup>
 

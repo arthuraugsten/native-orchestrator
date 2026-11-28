@@ -1,4 +1,4 @@
-namespace NativeOrchestrator.App.ApiManagement;
+namespace NativeOrchestrator.SampleApp.ApiManagement;
 
 public static class ApiManagementServiceCollectionExtensions
 {

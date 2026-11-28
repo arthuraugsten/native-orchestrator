@@ -21,7 +21,7 @@ change is saved to a database, so a saga can run for days and survive restarts a
 | `src/NativeOrchestrator.Api` | class library | The HTTP API: `AddApi()` and `MapSagaEndpoints()`, which start, read and cancel sagas. |
 | `src/NativeOrchestrator.Data.SqlServer` | class library | The SQL Server store: `UseSqlServer(...)`, its health check, the migrations and a locking claim query. Built on EF Core, which stays internal. |
 | `src/NativeOrchestrator.Data.InMemory` | class library | `UseInMemoryStore()`: a store in memory, for tests and local experiments. |
-| `src/NativeOrchestrator.App` | ASP.NET Core app | The orchestrator service, an example host of the libraries: HTTP API, worker, the scheduled `client` saga and `IApiManagementService`, simulated in memory. |
+| `src/NativeOrchestrator.SampleApp` | ASP.NET Core app | The orchestrator service, an example host of the libraries: HTTP API, worker, the scheduled `client` saga and `IApiManagementService`, simulated in memory. |
 | `tests/NativeOrchestrator.Core.Tests` | xUnit v3 | Engine, polling, retries, compensation, options and worker, on a fake clock. |
 | `tests/NativeOrchestrator.Api.Tests` | xUnit v3 | The endpoints over HTTP, on an in-process test server with the in-memory store. |
 | `tests/NativeOrchestrator.Data.SqlServer.Tests` | xUnit v3 | The store contract and the engine against SQL Server in a Testcontainers container. |
@@ -38,11 +38,11 @@ You need the .NET 11 SDK (see the repository's `global.json`) and Docker.
 ```sh
 cd NativeOrchestrator
 docker compose up -d                      # SQL Server 2025 on localhost:1433
-dotnet run --project src/NativeOrchestrator.App
+dotnet run --project src/NativeOrchestrator.SampleApp
 ```
 
 In Development the app applies the migrations on startup and listens on `http://localhost:5080`. Send the requests in
-[`NativeOrchestrator.App.http`](src/NativeOrchestrator.App/NativeOrchestrator.App.http) (VS Code REST Client or Visual
+[`NativeOrchestrator.SampleApp.http`](src/NativeOrchestrator.SampleApp/NativeOrchestrator.SampleApp.http) (VS Code REST Client or Visual
 Studio): one per scenario, each with its status request. The `client` saga also starts by itself every 5 minutes. Its two
 operations go to `ApiManagementService`, which keeps them in memory and finishes each after a random delay of up to 20
 seconds (`ApiManagement:MaxDuration`).

@@ -1,4 +1,4 @@
-namespace NativeOrchestrator.App.Sagas.Client;
+namespace NativeOrchestrator.SampleApp.Sagas.Client;
 
 /// <summary>The client saga's data.</summary>
 public sealed class ClientSagaData

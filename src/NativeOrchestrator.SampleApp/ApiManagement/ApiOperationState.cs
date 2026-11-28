@@ -1,4 +1,4 @@
-namespace NativeOrchestrator.App.ApiManagement;
+namespace NativeOrchestrator.SampleApp.ApiManagement;
 
 /// <summary>Where a long-running operation is.</summary>
 public enum ApiOperationState

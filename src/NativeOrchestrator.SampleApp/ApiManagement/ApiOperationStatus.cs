@@ -1,4 +1,4 @@
-namespace NativeOrchestrator.App.ApiManagement;
+namespace NativeOrchestrator.SampleApp.ApiManagement;
 
 /// <summary>An operation's status, as <see cref="IApiManagementService.GetStatusAsync"/> reads it.</summary>
 /// <param name="State">Whether it is running, succeeded or failed.</param>

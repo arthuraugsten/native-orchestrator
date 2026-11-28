@@ -1,6 +1,6 @@
-using NativeOrchestrator.App.ApiManagement;
+using NativeOrchestrator.SampleApp.ApiManagement;
 
-namespace NativeOrchestrator.App.Sagas.Client;
+namespace NativeOrchestrator.SampleApp.Sagas.Client;
 
 /// <summary>
 /// Starts provisioning, polls until it finishes, and keeps the provisioned resource's ID. The operation ID is the step

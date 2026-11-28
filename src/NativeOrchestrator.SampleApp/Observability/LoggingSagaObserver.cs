@@ -1,4 +1,4 @@
-namespace NativeOrchestrator.App.Observability;
+namespace NativeOrchestrator.SampleApp.Observability;
 
 /// <summary>
 /// An example lifecycle observer: logs each saga event. Replace it with one that publishes events to a message bus or

@@ -1,8 +1,8 @@
 using NativeOrchestrator;
-using NativeOrchestrator.App;
-using NativeOrchestrator.App.ApiManagement;
-using NativeOrchestrator.App.Observability;
-using NativeOrchestrator.App.Sagas.Client;
+using NativeOrchestrator.SampleApp;
+using NativeOrchestrator.SampleApp.ApiManagement;
+using NativeOrchestrator.SampleApp.Observability;
+using NativeOrchestrator.SampleApp.Sagas.Client;
 
 var builder = WebApplication.CreateBuilder(args);
 var configuration = builder.Configuration;

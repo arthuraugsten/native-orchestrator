@@ -4,7 +4,7 @@
     <Project Path="src/NativeOrchestrator.Core/NativeOrchestrator.Core.csproj" />
     <Project Path="src/NativeOrchestrator.Data.InMemory/NativeOrchestrator.Data.InMemory.csproj" />
     <Project Path="src/NativeOrchestrator.Data.SqlServer/NativeOrchestrator.Data.SqlServer.csproj" />
-    <Project Path="src/NativeOrchestrator.App/NativeOrchestrator.App.csproj" />
+    <Project Path="src/NativeOrchestrator.SampleApp/NativeOrchestrator.SampleApp.csproj" />
   </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/NativeOrchestrator.Api.Tests/NativeOrchestrator.Api.Tests.csproj" />
