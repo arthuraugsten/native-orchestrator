@@ -1,4 +1,3 @@
-using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
@@ -7,8 +6,8 @@ using NativeOrchestrator.Data.SqlServer;
 
 namespace NativeOrchestrator;
 
-/// <summary>Adds the SQL Server saga store.</summary>
-public static class SqlServerSagaOrchestratorBuilderExtensions
+/// <summary>Adds the SQL Server saga store and its health check.</summary>
+public static class SqlServerSagaStoreExtensions
 {
   /// <summary>Stores sagas in SQL Server, through EF Core, with options set in code.</summary>
   /// <param name="builder">The orchestrator builder.</param>
@@ -41,6 +40,19 @@ public static class SqlServerSagaOrchestratorBuilderExtensions
       options.Configure(configure);
 
     return AddSqlServer(builder);
+  }
+
+  /// <summary>
+  /// Checks that the saga store's database can be reached. Requires <c>UseSqlServer</c> on the orchestrator builder.
+  /// </summary>
+  /// <param name="builder">The health checks builder.</param>
+  /// <param name="name">The health check's name.</param>
+  public static IHealthChecksBuilder AddSqlServerSagaStore(this IHealthChecksBuilder builder, string name = "saga-store")
+  {
+    ArgumentNullException.ThrowIfNull(builder);
+    ArgumentException.ThrowIfNullOrWhiteSpace(name);
+
+    return builder.AddDbContextCheck<SagaDbContext>(name);
   }
 
   private static SagaOrchestratorBuilder AddSqlServer(SagaOrchestratorBuilder builder)
