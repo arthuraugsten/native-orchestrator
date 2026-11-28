@@ -31,16 +31,19 @@ internal sealed class CronExpression
 
   private CronExpression(string text, string[] fields)
   {
-    _text = text;
     var offset = fields.Length == 6 ? 1 : 0;
+
+    _text = text;
     _seconds = offset == 1 ? ParseField(fields[0], "second", 0, 59, null) : 1UL;
     _minutes = ParseField(fields[offset], "minute", 0, 59, null);
     _hours = ParseField(fields[offset + 1], "hour", 0, 23, null);
     _daysOfMonth = ParseField(fields[offset + 2], "day-of-month", 1, 31, null);
     _months = ParseField(fields[offset + 3], "month", 1, 12, MonthNames);
     _daysOfWeek = ParseField(fields[offset + 4], "day-of-week", 0, 7, DayNames);
+
     if ((_daysOfWeek & (1UL << 7)) != 0)
       _daysOfWeek = (_daysOfWeek | 1UL) & ~(1UL << 7);
+
     _daysOfMonthRestricted = IsRestricted(fields[offset + 2]);
     _daysOfWeekRestricted = IsRestricted(fields[offset + 4]);
   }
@@ -50,6 +53,7 @@ internal sealed class CronExpression
   public static CronExpression Parse(string expression)
   {
     ArgumentNullException.ThrowIfNull(expression);
+
     var text = expression.Trim();
     var expanded = text.ToUpperInvariant() switch
     {
@@ -60,9 +64,12 @@ internal sealed class CronExpression
       "@HOURLY" => "0 * * * *",
       _ => text,
     };
+
     var fields = expanded.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
+
     if (fields.Length is not (5 or 6))
       throw new FormatException($"'{expression}' has {fields.Length} fields; a CRON expression has 5 (minute hour day-of-month month day-of-week) or 6 (with seconds first).");
+
     return new CronExpression(text, fields);
   }
 
@@ -71,6 +78,7 @@ internal sealed class CronExpression
   {
     cron = null;
     error = null;
+
     if (string.IsNullOrWhiteSpace(expression))
     {
       error = "The CRON expression is empty.";
@@ -97,11 +105,13 @@ internal sealed class CronExpression
   public DateTimeOffset? GetNextOccurrence(DateTimeOffset after, TimeZoneInfo zone)
   {
     ArgumentNullException.ThrowIfNull(zone);
+
     var afterUtc = after.ToUniversalTime();
     var local = TimeZoneInfo.ConvertTime(afterUtc, zone).DateTime;
     var start = new DateTime(local.Ticks - (local.Ticks % TimeSpan.TicksPerSecond), DateTimeKind.Unspecified).AddSeconds(1);
 
     var candidate = start;
+
     while (true)
     {
       var found = FindNextLocal(candidate);
@@ -110,8 +120,10 @@ internal sealed class CronExpression
 
       var wall = found.Value;
       var utc = ToUtc(wall, zone);
+
       if (utc > afterUtc)
         return utc;
+
       // Only possible in a repeated hour whose first pass is already over: that time has run, so look further.
       candidate = wall.AddSeconds(1);
     }
@@ -124,6 +136,7 @@ internal sealed class CronExpression
   {
     var limit = from.Year + MaxYearsAhead;
     var t = from;
+
     while (t.Year <= limit)
     {
       if (!Has(_months, t.Month))
@@ -171,6 +184,7 @@ internal sealed class CronExpression
   {
     var dayOfMonth = Has(_daysOfMonth, t.Day);
     var dayOfWeek = Has(_daysOfWeek, (int)t.DayOfWeek);
+
     return (_daysOfMonthRestricted, _daysOfWeekRestricted) switch
     {
       (true, true) => dayOfMonth || dayOfWeek,
@@ -197,9 +211,11 @@ internal sealed class CronExpression
       var high = new DateTimeOffset(wall, before).ToUniversalTime();
       var after = zone.GetUtcOffset(high);
       var low = high.AddDays(-1);
+
       while (high - low > TimeSpan.FromSeconds(1))
       {
         var middle = low + ((high - low) / 2);
+
         if (zone.GetUtcOffset(middle) == after)
           high = middle;
         else
@@ -226,6 +242,7 @@ internal sealed class CronExpression
   private static ulong ParseField(string field, string name, int min, int max, string[]? names)
   {
     var mask = 0UL;
+
     foreach (var part in field.Split(','))
     {
       if (part.Length == 0)
@@ -234,6 +251,7 @@ internal sealed class CronExpression
       var slash = part.IndexOf('/', StringComparison.Ordinal);
       var range = slash < 0 ? part : part[..slash];
       var step = 1;
+
       if (slash >= 0 && (!int.TryParse(part[(slash + 1)..], NumberStyles.None, CultureInfo.InvariantCulture, out step) || step < 1))
         throw new FormatException($"The {name} field '{field}' has an invalid step '{part[(slash + 1)..]}'; it must be a positive number.");
 
@@ -250,6 +268,7 @@ internal sealed class CronExpression
         from = ParseValue(dash < 0 ? range : range[..dash], field, name, min, max, names);
         // "5/15" means from 5 to the end, every 15.
         to = dash >= 0 ? ParseValue(range[(dash + 1)..], field, name, min, max, names) : slash >= 0 ? max : from;
+
         if (from > to)
           throw new FormatException($"The {name} field '{field}' has a range '{range}' that ends before it starts.");
       }
@@ -266,12 +285,14 @@ internal sealed class CronExpression
     if (names is not null)
     {
       var index = Array.IndexOf(names, text.ToUpperInvariant());
+
       if (index >= 0)
         return index + min;
     }
 
     if (!int.TryParse(text, NumberStyles.None, CultureInfo.InvariantCulture, out var value) || value < min || value > max)
       throw new FormatException($"The {name} field '{field}' has '{text}', which isn't a value from {min} to {max}{(names is null ? "" : " or a name")}.");
+
     return value;
   }
 }

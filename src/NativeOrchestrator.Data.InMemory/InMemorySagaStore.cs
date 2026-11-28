@@ -17,10 +17,12 @@ public sealed class InMemorySagaStore : ISagaRepository, ISagaWorkQueue
   {
     ArgumentNullException.ThrowIfNull(saga);
     ArgumentNullException.ThrowIfNull(created);
+
     lock (_lock)
     {
       if (_sagas.ContainsKey(saga.Id))
         throw new InvalidOperationException($"A saga with ID {saga.Id} already exists.");
+
       if (saga.CorrelationId is not null)
       {
         if (_correlations.TryGetValue((saga.SagaType, saga.CorrelationId), out var existing))
@@ -32,8 +34,10 @@ public sealed class InMemorySagaStore : ISagaRepository, ISagaWorkQueue
 
       if (saga.CorrelationId is not null)
         _correlations.Add((saga.SagaType, saga.CorrelationId), saga.Id);
+
       if (saga.ActiveInstanceKey is not null)
         _activeInstances.Add(saga.ActiveInstanceKey, saga.Id);
+
       _sagas.Add(saga.Id, new Entry(saga.Clone()));
       _history.Add(created);
     }
@@ -62,6 +66,7 @@ public sealed class InMemorySagaStore : ISagaRepository, ISagaWorkQueue
     {
       if (!_sagas.TryGetValue(sagaId, out var entry))
         return Task.FromResult(CancellationRequestResult.NotFound);
+
       return Task.FromResult(entry.Saga.RequestCancellation(nowUtc));
     }
   }
@@ -70,6 +75,7 @@ public sealed class InMemorySagaStore : ISagaRepository, ISagaWorkQueue
   public Task<IReadOnlyList<ClaimedSaga>> ClaimDueAsync(SagaClaimRequest request, CancellationToken cancellationToken)
   {
     ArgumentNullException.ThrowIfNull(request);
+
     lock (_lock)
     {
       var due = _sagas.Values
@@ -96,11 +102,14 @@ public sealed class InMemorySagaStore : ISagaRepository, ISagaWorkQueue
   public Task<bool> RenewLeaseAsync(SagaLease lease, DateTimeOffset expiresAtUtc, CancellationToken cancellationToken)
   {
     ArgumentNullException.ThrowIfNull(lease);
+
     lock (_lock)
     {
       if (!_sagas.TryGetValue(lease.SagaId, out var entry) || entry.LeaseToken != lease.Token)
         return Task.FromResult(false);
+
       entry.LeaseExpiresAtUtc = expiresAtUtc;
+
       return Task.FromResult(true);
     }
   }
@@ -111,24 +120,30 @@ public sealed class InMemorySagaStore : ISagaRepository, ISagaWorkQueue
     ArgumentNullException.ThrowIfNull(lease);
     ArgumentNullException.ThrowIfNull(saga);
     ArgumentNullException.ThrowIfNull(history);
+
     lock (_lock)
     {
       if (!_sagas.TryGetValue(saga.Id, out var entry) || entry.LeaseToken != lease.Token)
         throw new SagaConcurrencyException(saga.Id, $"The lease on saga {saga.Id} was lost.");
+
       if (entry.Saga.Version != saga.Version)
         throw new SagaConcurrencyException(saga.Id, $"Saga {saga.Id} changed since it was read (version {saga.Version}, now {entry.Saga.Version}).");
 
       var newKey = saga.ActiveInstanceKey;
+
       if (newKey is not null && _activeInstances.TryGetValue(newKey, out var holder) && holder != saga.Id)
         throw new InvalidOperationException($"Another saga ({holder}) is active with the key '{newKey}'.");
+
       if (entry.Saga.ActiveInstanceKey is { } oldKey && oldKey != newKey)
         _activeInstances.Remove(oldKey);
+
       if (newKey is not null)
         _activeInstances[newKey] = saga.Id;
 
       saga.IncrementVersion();
       entry.Saga = saga.Clone();
       _history.AddRange(history);
+
       if (releaseLease)
       {
         entry.LeaseToken = null;
@@ -143,6 +158,7 @@ public sealed class InMemorySagaStore : ISagaRepository, ISagaWorkQueue
   public Task ReleaseLeaseAsync(SagaLease lease, CancellationToken cancellationToken)
   {
     ArgumentNullException.ThrowIfNull(lease);
+
     lock (_lock)
     {
       if (_sagas.TryGetValue(lease.SagaId, out var entry) && entry.LeaseToken == lease.Token)

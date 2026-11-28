@@ -34,14 +34,17 @@ public abstract class PollingSagaStep<TData, TOperation> : SagaStep<TData>
   public sealed override async Task<StepResult> ExecuteAsync(StepContext<TData> context, CancellationToken cancellationToken)
   {
     ArgumentNullException.ThrowIfNull(context);
+
     if (!context.TryGetState<TOperation>(out var operation))
     {
       operation = await StartAsync(context, cancellationToken).ConfigureAwait(false);
       context.SetState(operation);
+
       return StepResult.Poll();
     }
 
     var result = await CheckAsync(context, operation, cancellationToken).ConfigureAwait(false);
+
     return result.State switch
     {
       PollState.Succeeded => StepResult.Success(),

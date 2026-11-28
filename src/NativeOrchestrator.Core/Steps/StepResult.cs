@@ -33,6 +33,7 @@ public sealed class StepResult
   public static StepResult Failure(string error)
   {
     ArgumentException.ThrowIfNullOrWhiteSpace(error);
+
     return new StepResult(StepResultKind.Failure, null, error);
   }
 
@@ -46,7 +47,9 @@ public sealed class StepResult
   {
     if (delay is null)
       return DefaultPollResult;
+
     ArgumentOutOfRangeException.ThrowIfLessThan(delay.Value, TimeSpan.Zero);
+
     return new StepResult(StepResultKind.Poll, delay, null);
   }
 }

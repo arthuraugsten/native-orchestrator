@@ -52,6 +52,7 @@ internal sealed class SagaEngine
   {
     var (saga, lease) = claimed;
     var options = _options.CurrentValue;
+
     if (!_registry.TryGet(saga.SagaType, out var runtime))
     {
       await PostponeUnknownSagaTypeAsync(saga, lease, options).ConfigureAwait(false);
@@ -61,7 +62,7 @@ internal sealed class SagaEngine
     using var activity = SagaDiagnostics.StartRun(saga);
     await using var scope = _scopes.CreateAsyncScope();
     var run = new SagaRun(saga, runtime, _sagaOptions.Get(saga.SagaType), scope.ServiceProvider, _timeProvider, options.MaxErrorLength, _logger);
-    var saved = new List<SagaHistoryEntry>();
+    List<SagaHistoryEntry> saved = [];
     var finished = false;
 
     var keeper = new LeaseKeeper(_queue, lease, options, _timeProvider, _logger, stoppingToken);
@@ -71,9 +72,12 @@ internal sealed class SagaEngine
       {
         await AdvanceAsync(run, lease, saved, keeper.Token).ConfigureAwait(false);
         await keeper.StopAsync().ConfigureAwait(false);
+
         saga.MarkUpdated(run.Now);
         // The final save isn't cancelled by shutdown, so finished work isn't thrown away; the store's command timeout bounds it.
+
         await _queue.SaveAsync(lease, saga, run.PendingHistory, releaseLease: true, CancellationToken.None).ConfigureAwait(false);
+
         saved.AddRange(run.PendingHistory);
         finished = saga.Status.IsFinished();
       }
@@ -198,6 +202,7 @@ internal sealed class SagaEngine
   {
     if (_observers.Length == 0)
       return;
+
     foreach (var entry in entries)
     {
       foreach (var observer in _observers)

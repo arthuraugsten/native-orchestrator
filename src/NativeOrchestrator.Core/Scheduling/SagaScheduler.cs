@@ -49,6 +49,7 @@ internal sealed class SagaScheduler : BackgroundService
   {
     if (_registry.Schedules.Count == 0)
       return;
+
     if (!_options.WorkerEnabled)
     {
       SagaLog.SchedulerDisabled(_logger);
@@ -56,12 +57,14 @@ internal sealed class SagaScheduler : BackgroundService
     }
 
     SagaLog.SchedulerStarted(_logger, _registry.Schedules.Count);
+
     try
     {
       while (!stoppingToken.IsCancellationRequested)
       {
         var wakeAt = await RunDueAsync(stoppingToken).ConfigureAwait(false);
         var delay = wakeAt - _timeProvider.GetUtcNow();
+
         if (delay > TimeSpan.Zero)
           await Task.Delay(delay, _timeProvider, stoppingToken).ConfigureAwait(false);
       }
@@ -77,6 +80,7 @@ internal sealed class SagaScheduler : BackgroundService
   {
     var now = _timeProvider.GetUtcNow();
     var wakeAt = now + MaxSleep;
+
     foreach (var schedule in _registry.Schedules)
     {
       var options = _scheduleOptions.Get(schedule.Name);
@@ -90,8 +94,10 @@ internal sealed class SagaScheduler : BackgroundService
       var zone = SagaSchedule.FindTimeZone(options.TimeZone) ?? TimeZoneInfo.Utc;
       var cron = Parse(schedule.Name, options.Cron!);
       var retry = await StartDueAsync(schedule, options, cron, zone, now, cancellationToken).ConfigureAwait(false);
+
       if (retry && now + _options.ScanInterval < wakeAt)
         wakeAt = now + _options.ScanInterval;
+
       if (cron.GetNextOccurrence(now, zone) is { } next && next < wakeAt)
         wakeAt = next;
     }
@@ -115,10 +121,12 @@ internal sealed class SagaScheduler : BackgroundService
     var after = known ? handled : earliest - TimeSpan.FromTicks(1);
     DateTimeOffset? latest = null;
     var misfired = 0;
+
     for (var occurrence = cron.GetNextOccurrence(after, zone); occurrence is { } at && at <= now; occurrence = cron.GetNextOccurrence(at, zone))
     {
       if (latest is not null && known)
         misfired++;
+
       latest = at;
     }
 
@@ -168,8 +176,10 @@ internal sealed class SagaScheduler : BackgroundService
       // Most likely the store is unavailable. The occurrence stays due and is tried again while within the threshold;
       // earlier ones are already counted, so the next check starts just before it.
       SagaLog.OccurrenceFailed(_logger, ex, schedule.Name, scheduledAt, _options.ScanInterval);
+
       _diagnostics.RecordOccurrences(schedule.Name, ScheduleOutcome.Failed);
       _handledUntil[schedule.Name] = scheduledAt - TimeSpan.FromTicks(1);
+
       return true;
     }
 
@@ -190,6 +200,7 @@ internal sealed class SagaScheduler : BackgroundService
     }
 
     _handledUntil[schedule.Name] = now;
+
     return false;
   }
 
@@ -204,9 +215,11 @@ internal sealed class SagaScheduler : BackgroundService
   {
     if (_parsed.TryGetValue(scheduleName, out var cron) && cron.ToString() == text.Trim())
       return cron;
+
     // Validated at startup and on configuration reload, so this doesn't throw.
     cron = CronExpression.Parse(text);
     _parsed[scheduleName] = cron;
+
     return cron;
   }
 }

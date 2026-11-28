@@ -53,12 +53,14 @@ internal sealed class SagaWorker : BackgroundService
       await initializer.InitializeAsync(stoppingToken).ConfigureAwait(false);
 
     SagaLog.WorkerStarted(_logger, _options.InstanceName, _options.MaxConcurrency);
+
     using var slots = new SemaphoreSlim(_options.MaxConcurrency, _options.MaxConcurrency);
     try
     {
       while (!stoppingToken.IsCancellationRequested)
       {
         await slots.WaitAsync(stoppingToken).ConfigureAwait(false);
+
         var free = 1;
         while (free < _options.MaxConcurrency && slots.Wait(0, stoppingToken))
           free++;
@@ -72,13 +74,17 @@ internal sealed class SagaWorker : BackgroundService
         catch (Exception ex) when (ex is not OperationCanceledException || !stoppingToken.IsCancellationRequested)
         {
           slots.Release(free);
+
           SagaLog.ClaimFailed(_logger, ex, _options.ScanInterval);
+
           await _signal.WaitAsync(_options.ScanInterval, _timeProvider, stoppingToken).ConfigureAwait(false);
+
           continue;
         }
 
         if (claimed.Count < free)
           slots.Release(free - claimed.Count);
+
         foreach (var saga in claimed)
           Track(RunAsync(saga, slots, stoppingToken));
 
@@ -94,6 +100,7 @@ internal sealed class SagaWorker : BackgroundService
     Task[] running;
     lock (_runningLock)
       running = [.. _running];
+
     await Task.WhenAll(running).ConfigureAwait(false);
   }
 
@@ -114,7 +121,8 @@ internal sealed class SagaWorker : BackgroundService
   {
     lock (_runningLock)
       _running.Add(task);
-    _ = task.ContinueWith(
+
+    task.ContinueWith(
       completed =>
       {
         lock (_runningLock)

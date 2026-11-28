@@ -8,13 +8,16 @@ internal sealed class SagaScheduleRegistry
 {
   public SagaScheduleRegistry(IEnumerable<SagaScheduleRegistration> registrations, SagaRegistry sagas)
   {
-    var schedules = new List<SagaSchedule>();
+    List<SagaSchedule> schedules = [];
+
     foreach (var registration in registrations)
     {
       if (!sagas.TryGet(registration.SagaType, out var runtime))
         throw new InvalidOperationException($"Schedule '{registration.Name}' starts saga '{registration.SagaType}', which isn't registered. Register it with AddSaga or fix the saga name in AddSchedule.");
+
       if (runtime.DataType != registration.DataType)
         throw new InvalidOperationException($"Schedule '{registration.Name}' creates {registration.DataType.Name} data, but saga '{registration.SagaType}' takes {runtime.DataType.Name}. Change the type argument of AddSchedule.");
+
       schedules.Add(new SagaSchedule(registration));
     }
 

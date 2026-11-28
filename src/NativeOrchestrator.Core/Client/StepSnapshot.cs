@@ -8,11 +8,4 @@ namespace NativeOrchestrator;
 /// <param name="StartedAtUtc">When the step first started.</param>
 /// <param name="CompletedAtUtc">When the step finished.</param>
 /// <param name="Error">The last error, if any.</param>
-public sealed record StepSnapshot(
-  string Name,
-  StepStatus Status,
-  int Attempt,
-  int CheckCount,
-  DateTimeOffset StartedAtUtc,
-  DateTimeOffset? CompletedAtUtc,
-  string? Error);
+public sealed record StepSnapshot(string Name, StepStatus Status, int Attempt, int CheckCount, DateTimeOffset StartedAtUtc, DateTimeOffset? CompletedAtUtc, string? Error);

@@ -38,8 +38,11 @@ public abstract class HttpSagaStep<TData> : SagaStep<TData>
   {
     ArgumentNullException.ThrowIfNull(request);
     ArgumentNullException.ThrowIfNull(context);
+
     request.Headers.TryAddWithoutValidation(SagaHttp.IdempotencyKeyHeader, context.IdempotencyKey);
+
     var response = await _httpClientFactory.CreateClient(ClientName).SendAsync(request, cancellationToken).ConfigureAwait(false);
+
     try
     {
       SagaHttp.ThrowIfFailed(response);

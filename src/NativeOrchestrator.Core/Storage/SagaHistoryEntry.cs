@@ -7,10 +7,4 @@ namespace NativeOrchestrator;
 /// <param name="EventType">What happened.</param>
 /// <param name="StepName">The step it happened to, if any.</param>
 /// <param name="Details">A description, if any.</param>
-public sealed record SagaHistoryEntry(
-  Guid SagaId,
-  string SagaType,
-  DateTimeOffset TimestampUtc,
-  SagaEventType EventType,
-  string? StepName,
-  string? Details);
+public sealed record SagaHistoryEntry(Guid SagaId, string SagaType, DateTimeOffset TimestampUtc, SagaEventType EventType, string? StepName, string? Details);

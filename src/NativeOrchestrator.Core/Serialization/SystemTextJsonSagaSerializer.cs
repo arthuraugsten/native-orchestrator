@@ -14,6 +14,7 @@ public sealed class SystemTextJsonSagaSerializer : ISagaSerializer
   public SystemTextJsonSagaSerializer(IOptions<SagaSerializerOptions> options)
   {
     ArgumentNullException.ThrowIfNull(options);
+
     _options = options.Value.SerializerOptions;
     _options.MakeReadOnly();
   }
@@ -25,6 +26,7 @@ public sealed class SystemTextJsonSagaSerializer : ISagaSerializer
   public T Deserialize<T>(string text)
   {
     ArgumentNullException.ThrowIfNull(text);
+
     return JsonSerializer.Deserialize(text, GetTypeInfo<T>())
       ?? throw new InvalidOperationException($"The stored {typeof(T).Name} is null.");
   }

@@ -61,19 +61,24 @@ public abstract class HttpPollingSagaStep<TData> : PollingSagaStep<TData, HttpPo
   protected sealed override async Task<HttpPollingOperation> StartAsync(StepContext<TData> context, CancellationToken cancellationToken)
   {
     ArgumentNullException.ThrowIfNull(context);
+
     using var request = CreateStartRequest(context);
     request.Headers.TryAddWithoutValidation(SagaHttp.IdempotencyKeyHeader, context.IdempotencyKey);
+
     var client = _httpClientFactory.CreateClient(ClientName);
     using var response = await client.SendAsync(request, cancellationToken).ConfigureAwait(false);
 
     SagaHttp.ThrowIfFailed(response);
+
     if (response.StatusCode != HttpStatusCode.Accepted)
       throw new StepFailedException($"Expected 202 Accepted from {request.RequestUri}, got {(int)response.StatusCode}.");
+
     var location = response.Headers.Location
       ?? throw new StepFailedException($"The 202 response from {request.RequestUri} has no Location header.");
 
     var requestUri = response.RequestMessage?.RequestUri ?? request.RequestUri;
     var statusUri = location.IsAbsoluteUri || requestUri is null ? location : new Uri(requestUri, location);
+
     return new HttpPollingOperation(statusUri);
   }
 
@@ -82,13 +87,16 @@ public abstract class HttpPollingSagaStep<TData> : PollingSagaStep<TData, HttpPo
   {
     ArgumentNullException.ThrowIfNull(context);
     ArgumentNullException.ThrowIfNull(operation);
+
     using var request = CreateStatusRequest(context, operation.StatusUri);
     var client = _httpClientFactory.CreateClient(ClientName);
     using var response = await client.SendAsync(request, cancellationToken).ConfigureAwait(false);
 
     SagaHttp.ThrowIfFailed(response);
+
     if (response.StatusCode == HttpStatusCode.Accepted)
       return PollResult.Pending(GetRetryAfter(response.Headers.RetryAfter, context.TimeProvider));
+
     return await ReadStatusAsync(context, response, cancellationToken).ConfigureAwait(false);
   }
 

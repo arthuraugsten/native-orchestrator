@@ -28,8 +28,10 @@ internal sealed class SagaSchedule
   {
     if (string.IsNullOrWhiteSpace(id))
       return null;
+
     if (string.Equals(id, "UTC", StringComparison.OrdinalIgnoreCase))
       return TimeZoneInfo.Utc;
+
     return TimeZoneInfo.TryFindSystemTimeZoneById(id, out var zone) ? zone : null;
   }
 }

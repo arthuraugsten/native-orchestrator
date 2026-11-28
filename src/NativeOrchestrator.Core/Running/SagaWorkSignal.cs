@@ -13,11 +13,13 @@ internal sealed class SagaWorkSignal
     var signal = Volatile.Read(ref _signal);
     using var delayCancellation = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
     var delay = Task.Delay(timeout, timeProvider, delayCancellation.Token);
+
     await Task.WhenAny(delay, signal.Task).ConfigureAwait(false);
     await delayCancellation.CancelAsync().ConfigureAwait(false);
 
     if (signal.Task.IsCompleted)
       Interlocked.CompareExchange(ref _signal, NewSignal(), signal);
+
     cancellationToken.ThrowIfCancellationRequested();
   }
 
