@@ -1,4 +1,4 @@
-namespace NativeOrchestrator.App.Sagas.Client;
+namespace NativeOrchestrator.SampleApp.Sagas.Client;
 
 /// <summary>
 /// Provisions the client, then synchronizes it, both through API Management. Each is a long-running operation (up to

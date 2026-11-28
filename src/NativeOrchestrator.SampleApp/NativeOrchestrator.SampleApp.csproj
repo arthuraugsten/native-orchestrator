@@ -1,7 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk.Web">
 
   <PropertyGroup>
-    <RootNamespace>NativeOrchestrator.App</RootNamespace>
+    <RootNamespace>NativeOrchestrator.SampleApp</RootNamespace>
     <!-- Source-generated configuration binding for the app's own Bind/Get calls. -->
     <EnableConfigurationBindingGenerator>true</EnableConfigurationBindingGenerator>
     <UserSecretsId>native-orchestrator-app</UserSecretsId>

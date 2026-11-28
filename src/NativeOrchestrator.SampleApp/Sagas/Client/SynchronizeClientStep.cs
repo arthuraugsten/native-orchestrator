@@ -1,6 +1,6 @@
-using NativeOrchestrator.App.ApiManagement;
+using NativeOrchestrator.SampleApp.ApiManagement;
 
-namespace NativeOrchestrator.App.Sagas.Client;
+namespace NativeOrchestrator.SampleApp.Sagas.Client;
 
 /// <summary>
 /// Starts synchronizing the provisioned client, polls until it finishes, and keeps the synchronization's ID. The

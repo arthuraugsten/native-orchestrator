@@ -1,4 +1,4 @@
-# Local SQL Server 2025 for running NativeOrchestrator.App. Start it with: docker compose up -d
+# Local SQL Server 2025 for running NativeOrchestrator.SampleApp. Start it with: docker compose up -d
 services:
   sqlserver:
     image: mcr.microsoft.com/mssql/server:2025-latest

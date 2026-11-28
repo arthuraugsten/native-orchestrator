@@ -1,4 +1,4 @@
-namespace NativeOrchestrator.App.ApiManagement;
+namespace NativeOrchestrator.SampleApp.ApiManagement;
 
 /// <summary>
 /// The long-running operations behind API Management. A start returns an operation ID right away; the operation then

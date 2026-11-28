@@ -1,7 +1,7 @@
 using System.Collections.Concurrent;
 using Microsoft.Extensions.Options;
 
-namespace NativeOrchestrator.App.ApiManagement;
+namespace NativeOrchestrator.SampleApp.ApiManagement;
 
 /// <summary>
 /// A simulated <see cref="IApiManagementService"/> for the lab: each operation is kept in memory with a random delay up

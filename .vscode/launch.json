@@ -2,12 +2,12 @@
   "version": "0.2.0",
   "configurations": [
     {
-      "name": "App (Debug)",
+      "name": "SampleApp (Debug)",
       "type": "coreclr",
       "request": "launch",
       "preLaunchTask": "prepare app",
-      "program": "${workspaceFolder}/src/NativeOrchestrator.App/bin/Debug/net11.0/NativeOrchestrator.App.dll",
-      "cwd": "${workspaceFolder}/src/NativeOrchestrator.App",
+      "program": "${workspaceFolder}/src/NativeOrchestrator.SampleApp/bin/Debug/net11.0/NativeOrchestrator.SampleApp.dll",
+      "cwd": "${workspaceFolder}/src/NativeOrchestrator.SampleApp",
       "env": {
         "ASPNETCORE_ENVIRONMENT": "Development",
         "ASPNETCORE_URLS": "http://localhost:5080"

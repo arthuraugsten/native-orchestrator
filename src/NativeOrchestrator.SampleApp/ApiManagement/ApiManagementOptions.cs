@@ -1,4 +1,4 @@
-namespace NativeOrchestrator.App.ApiManagement;
+namespace NativeOrchestrator.SampleApp.ApiManagement;
 
 /// <summary>How the simulated <see cref="ApiManagementService"/> behaves (section <c>ApiManagement</c>).</summary>
 public sealed class ApiManagementOptions

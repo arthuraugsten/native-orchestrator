@@ -386,7 +386,7 @@
 const DOCS = {
   stats: [
     { value: "0", label: "workflow engines" },
-    { value: "4", label: "libraries + app" },
+    { value: "4", label: "libraries + sample app" },
     { value: "> 12 h", label: "sagas (tested to 26 h)" },
     { value: "1", label: "row per saga, no memory held" },
   ],
@@ -468,9 +468,9 @@ const DOCS = {
 
   diagrams: {
     assemblies: `flowchart LR
-  App["NativeOrchestrator.App<br/>example host: ClientSaga, simulated ApiManagementService"] --> SqlServer
-  App --> Core
-  App --> Api
+  SampleApp["NativeOrchestrator.SampleApp<br/>example host: ClientSaga, simulated ApiManagementService"] --> SqlServer
+  SampleApp --> Core
+  SampleApp --> Api
   Api["NativeOrchestrator.Api<br/>AddApi, MapSagaEndpoints"] --> Core
   SqlServer["NativeOrchestrator.Data.SqlServer<br/>UseSqlServer, EF Core store, locking claim, migrations"] --> Core
   InMemory["NativeOrchestrator.Data.InMemory<br/>UseInMemoryStore"] --> Core
@@ -820,12 +820,12 @@ const DOCS = {
     { name: "DefaultClaimStrategy", asm: "Data.SqlServer", kind: "class", vis: "internal", role: "Provider-neutral ExecuteUpdate claim", deps: ["SagaDbContext"] },
     { name: "SqlServerClaimStrategy", asm: "Data.SqlServer", kind: "class", vis: "internal", role: "UPDLOCK, READPAST, ROWLOCK claim", deps: ["SagaDbContext"] },
     { name: "SagaDatabaseInitializer", asm: "Data.SqlServer", kind: "class", vis: "internal", role: "Applies migrations when ApplyMigrationsOnStartup is on", deps: ["SagaDbContext"] },
-    { name: "LoggingSagaObserver", asm: "App", kind: "class", vis: "public", role: "Example observer in the app", deps: [] },
-    { name: "ClientSaga", asm: "App", kind: "class", vis: "public", role: "The app's saga: provision, then synchronize; single-instance, every 5 minutes", deps: ["ProvisionClientStep", "SynchronizeClientStep"] },
-    { name: "ProvisionClientStep", asm: "App", kind: "class", vis: "public", role: "PollingSagaStep; compensates with RevertAsync", deps: ["IApiManagementService"] },
-    { name: "SynchronizeClientStep", asm: "App", kind: "class", vis: "public", role: "PollingSagaStep; compensates with RevertAsync", deps: ["IApiManagementService"] },
-    { name: "IApiManagementService", asm: "App", kind: "interface", vis: "public", role: "Operations behind API Management: start, status, revert", impl: ["ApiManagementService"] },
-    { name: "ApiManagementService", asm: "App", kind: "class", vis: "public", role: "In-memory simulation: each operation finishes after a random delay", deps: ["TimeProvider"] },
+    { name: "LoggingSagaObserver", asm: "SampleApp", kind: "class", vis: "public", role: "Example observer in the app", deps: [] },
+    { name: "ClientSaga", asm: "SampleApp", kind: "class", vis: "public", role: "The app's saga: provision, then synchronize; single-instance, every 5 minutes", deps: ["ProvisionClientStep", "SynchronizeClientStep"] },
+    { name: "ProvisionClientStep", asm: "SampleApp", kind: "class", vis: "public", role: "PollingSagaStep; compensates with RevertAsync", deps: ["IApiManagementService"] },
+    { name: "SynchronizeClientStep", asm: "SampleApp", kind: "class", vis: "public", role: "PollingSagaStep; compensates with RevertAsync", deps: ["IApiManagementService"] },
+    { name: "IApiManagementService", asm: "SampleApp", kind: "interface", vis: "public", role: "Operations behind API Management: start, status, revert", impl: ["ApiManagementService"] },
+    { name: "ApiManagementService", asm: "SampleApp", kind: "class", vis: "public", role: "In-memory simulation: each operation finishes after a random delay", deps: ["TimeProvider"] },
   ],
 
   features: [
