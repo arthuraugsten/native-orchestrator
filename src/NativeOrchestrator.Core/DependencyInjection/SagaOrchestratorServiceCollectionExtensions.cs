@@ -1,5 +1,6 @@
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Options;
 using NativeOrchestrator;
 
@@ -69,8 +70,9 @@ public static class SagaOrchestratorServiceCollectionExtensions
     services.TryAddSingleton<CompensationRunner>();
     services.TryAddSingleton<SagaEngine>();
     services.TryAddSingleton<ISagaClient, SagaClient>();
-    services.TryAddEnumerable(ServiceDescriptor.Singleton<Hosting.IHostedService, SagaWorker>());
+    services.TryAddEnumerable(ServiceDescriptor.Singleton<IHostedService, SagaWorker>());
     services.TryAddSingleton<SagaScheduleRegistry>();
-    services.TryAddEnumerable(ServiceDescriptor.Singleton<Hosting.IHostedService, SagaScheduler>());
+    services.TryAddSingleton<SkippedOccurrenceRecorder>();
+    services.TryAddEnumerable(ServiceDescriptor.Singleton<IHostedService, SagaScheduler>());
   }
 }

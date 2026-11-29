@@ -23,4 +23,10 @@ public enum SagaStatus
 
   /// <summary>Finished: a compensation failed after all its retries. Needs manual action.</summary>
   Failed,
+
+  /// <summary>
+  /// Finished without running: a scheduled occurrence came due while a <see cref="SagaOptions.SingleInstance"/> saga
+  /// blocked it. It is stored so that no instance starts the occurrence later.
+  /// </summary>
+  Skipped,
 }

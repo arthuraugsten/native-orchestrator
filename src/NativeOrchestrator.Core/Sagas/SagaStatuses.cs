@@ -14,5 +14,5 @@ public static class SagaStatuses
   /// <summary>Whether a saga with this status has finished.</summary>
   /// <param name="status">The status.</param>
   public static bool IsFinished(this SagaStatus status) =>
-    status is SagaStatus.Completed or SagaStatus.Compensated or SagaStatus.Failed;
+    status is SagaStatus.Completed or SagaStatus.Compensated or SagaStatus.Failed or SagaStatus.Skipped;
 }

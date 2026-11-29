@@ -47,4 +47,7 @@ public enum SagaEventType
 
   /// <summary>The saga failed and at least one compensation failed.</summary>
   Failed,
+
+  /// <summary>A scheduled occurrence was skipped: the saga never ran.</summary>
+  Skipped,
 }

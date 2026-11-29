@@ -82,4 +82,7 @@ internal static partial class SagaLog
 
   [LoggerMessage(57, LogLevel.Error, "Schedule {ScheduleName} couldn't create valid data for {ScheduledAtUtc:O}; the occurrence is skipped")]
   public static partial void OccurrenceRejected(ILogger logger, Exception exception, string scheduleName, DateTimeOffset scheduledAtUtc);
+
+  [LoggerMessage(58, LogLevel.Error, "Schedule {ScheduleName} couldn't record the skip of {ScheduledAtUtc:O}; trying again in {Delay}")]
+  public static partial void OccurrenceSkipNotRecorded(ILogger logger, Exception exception, string scheduleName, DateTimeOffset scheduledAtUtc, TimeSpan delay);
 }
