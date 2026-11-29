@@ -96,6 +96,30 @@ public abstract class SagaStoreContractTests
   }
 
   [Fact]
+  public async Task A_skipped_saga_reserves_its_correlation_id_and_is_never_run()
+  {
+    var (repository, queue) = await CreateStoreAsync();
+    var holder = NewSaga(activeInstanceKey: "contract", dueAt: Now.AddMinutes(1));
+    await repository.CreateAsync(holder, Created(holder), Token);
+    var skipped = SagaRecord.CreateSkipped(Guid.CreateVersion7(), "contract", "occurrence-1", """{"trace":[]}""", Now);
+    await repository.CreateAsync(skipped, History(skipped, SagaEventType.Skipped, null), Token);
+
+    var stored = await repository.GetAsync(skipped.Id, Token);
+    Assert.Equal(SagaStatus.Skipped, stored?.Status);
+    Assert.Equal(Now, stored!.CompletedAtUtc);
+    Assert.Null(stored.ActiveInstanceKey);
+    Assert.Null(stored.NextRunAtUtc);
+    Assert.Equal(SagaEventType.Skipped, Assert.Single(await repository.GetHistoryAsync(skipped.Id, Token)).EventType);
+    Assert.Empty(await queue.ClaimDueAsync(Claim(), Token));
+    Assert.Equal(CancellationRequestResult.NotCancellable, await repository.RequestCancellationAsync(skipped.Id, Now, Token));
+
+    var repeat = NewSaga(correlationId: "occurrence-1", activeInstanceKey: "contract");
+    var error = await Assert.ThrowsAsync<DuplicateSagaException>(() => repository.CreateAsync(repeat, Created(repeat), Token));
+    Assert.Equal(DuplicateSagaReason.CorrelationId, error.Reason);
+    Assert.Equal(skipped.Id, error.ExistingSagaId);
+  }
+
+  [Fact]
   public async Task Claiming_returns_only_due_active_unleased_sagas_earliest_first()
   {
     var (repository, queue) = await CreateStoreAsync();

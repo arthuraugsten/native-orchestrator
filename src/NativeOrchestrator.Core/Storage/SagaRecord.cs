@@ -75,6 +75,23 @@ public sealed class SagaRecord
   /// <summary>The steps that have started, in declaration order.</summary>
   public IReadOnlyList<StepRecord> Steps => _steps;
 
+  /// <summary>
+  /// A saga that never runs, kept for its correlation identifier. It holds no
+  /// <see cref="ActiveInstanceKey"/> and is never due.
+  /// </summary>
+  internal static SagaRecord CreateSkipped(Guid id, string sagaType, string correlationId, string dataJson, DateTimeOffset nowUtc) =>
+    new()
+    {
+      Id = id,
+      SagaType = sagaType,
+      CorrelationId = correlationId,
+      Status = SagaStatus.Skipped,
+      DataJson = dataJson,
+      CreatedAtUtc = nowUtc,
+      UpdatedAtUtc = nowUtc,
+      CompletedAtUtc = nowUtc,
+    };
+
   /// <summary>Rebuilds a saga from the values a store persisted. Stores call it when they read a saga.</summary>
   /// <param name="id">The saga's identifier.</param>
   /// <param name="sagaType">The registered saga type name.</param>

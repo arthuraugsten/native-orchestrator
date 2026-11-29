@@ -118,6 +118,85 @@ public sealed class SagaSchedulerTests
   }
 
   [Fact]
+  public async Task A_skipped_occurrence_isnt_started_by_an_instance_that_starts_later()
+  {
+    var store = new InMemorySagaStore();
+    await using var first = Create(new SagaShape().Step("A").PollingStep("B"), saga: o => o.SingleInstance = true, store: store);
+    first.Time.SetUtcNow(SagaTestHost.Start.AddHours(1));
+    await first.RunSchedulesAsync();
+    await first.RunDueAsync();
+    first.Time.SetUtcNow(SagaTestHost.Start.AddHours(2));
+    await first.RunSchedulesAsync();
+    first.Script.Check["B"] = _ => PollResult.Succeeded();
+    await first.RunDueAsync();
+
+    await using var second = Create(new SagaShape().Step("A").PollingStep("B"), saga: o => o.SingleInstance = true, store: store);
+    second.Time.SetUtcNow(SagaTestHost.Start.AddHours(2).AddMinutes(1));
+    await second.RunSchedulesAsync();
+
+    Assert.Equal(0, await second.RunDueAsync());
+    var occurrence = await second.Client.StartAsync(SagaTestHost.SagaType, new TestData(), $"schedule:{Schedule}:20260101T020000Z", TestContext.Current.CancellationToken);
+    Assert.Equal(SagaStartOutcome.Duplicate, occurrence.Outcome);
+    var skipped = await second.Client.GetAsync(occurrence.SagaId, TestContext.Current.CancellationToken);
+    Assert.Equal(SagaStatus.Skipped, skipped?.Status);
+    Assert.Null(skipped!.NextRunAtUtc);
+    var history = await second.Client.GetHistoryAsync(occurrence.SagaId, TestContext.Current.CancellationToken);
+    Assert.Equal(SagaEventType.Skipped, Assert.Single(history).EventType);
+  }
+
+  [Fact]
+  public async Task Instances_that_skip_the_same_occurrence_record_it_once()
+  {
+    var store = new InMemorySagaStore();
+    await using var first = Create(new SagaShape().PollingStep("A"), saga: o => o.SingleInstance = true, store: store);
+    await using var second = Create(new SagaShape().PollingStep("A"), saga: o => o.SingleInstance = true, store: store);
+    await first.Client.StartAsync(SagaTestHost.SagaType, new TestData(), cancellationToken: TestContext.Current.CancellationToken);
+    first.Time.SetUtcNow(SagaTestHost.Start.AddHours(1));
+    second.Time.SetUtcNow(SagaTestHost.Start.AddHours(1));
+
+    // Neither is asked to try again soon: the second finds the record of the first.
+    Assert.Equal(SagaTestHost.Start.AddHours(1).AddMinutes(1), await first.RunSchedulesAsync());
+    Assert.Equal(SagaTestHost.Start.AddHours(1).AddMinutes(1), await second.RunSchedulesAsync());
+
+    var occurrence = await first.Client.StartAsync(SagaTestHost.SagaType, new TestData(), $"schedule:{Schedule}:20260101T010000Z", TestContext.Current.CancellationToken);
+    Assert.Equal(SagaStartOutcome.Duplicate, occurrence.Outcome);
+  }
+
+  [Fact]
+  public async Task A_skip_that_fails_to_be_recorded_is_tried_again_without_starting_the_occurrence()
+  {
+    var store = new InMemorySagaStore();
+    var repository = new FailingRepository(store);
+    await using var host = SagaTestHost.Create(
+      new SagaShape().PollingStep("A"),
+      configureSaga: o => o.SingleInstance = true,
+      useStore: b =>
+      {
+        b.Services.AddSingleton(store);
+        b.UseInMemoryStore();
+        b.Services.AddSingleton<ISagaRepository>(repository);
+      },
+      configureOrchestrator: b => b.AddSchedule(Schedule, SagaTestHost.SagaType, "0 * * * *", _ => new TestData()));
+    await host.Client.StartAsync(SagaTestHost.SagaType, new TestData(), cancellationToken: TestContext.Current.CancellationToken);
+    await host.RunDueAsync();
+    host.Time.SetUtcNow(SagaTestHost.Start.AddHours(1));
+
+    repository.FailSkips = true;
+    Assert.Equal(SagaTestHost.Start.AddHours(1).AddSeconds(5), await host.RunSchedulesAsync());
+
+    // The blocking saga finishes before the record can be written.
+    host.Script.Check["A"] = _ => PollResult.Succeeded();
+    Assert.Equal(1, await host.RunDueAsync());
+    repository.FailSkips = false;
+    host.Time.Advance(TimeSpan.FromSeconds(5));
+    await host.RunSchedulesAsync();
+
+    Assert.Equal(0, await host.RunDueAsync());
+    var occurrence = await host.Client.StartAsync(SagaTestHost.SagaType, new TestData(), $"schedule:{Schedule}:20260101T010000Z", TestContext.Current.CancellationToken);
+    Assert.Equal(SagaStatus.Skipped, (await host.Client.GetAsync(occurrence.SagaId, TestContext.Current.CancellationToken))?.Status);
+  }
+
+  [Fact]
   public async Task A_disabled_schedule_starts_nothing()
   {
     await using var host = Create(new SagaShape().Step("A"), configuration: new() { [$"Schedules:{Schedule}:Enabled"] = "false" });
@@ -271,8 +350,10 @@ public sealed class SagaSchedulerTests
 
     public bool Fail { get; set; }
 
+    public bool FailSkips { get; set; }
+
     public Task CreateAsync(SagaRecord saga, SagaHistoryEntry created, CancellationToken cancellationToken) =>
-      Fail ? throw new TimeoutException("The database is down.") : _store.CreateAsync(saga, created, cancellationToken);
+      Fail || (FailSkips && saga.Status == SagaStatus.Skipped) ? throw new TimeoutException("The database is down.") : _store.CreateAsync(saga, created, cancellationToken);
 
     public Task<SagaRecord?> GetAsync(Guid sagaId, CancellationToken cancellationToken) => _store.GetAsync(sagaId, cancellationToken);
 

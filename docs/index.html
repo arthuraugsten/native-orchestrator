@@ -611,7 +611,7 @@ const DOCS = {
   N->>N: sees the flag, compensates succeeded steps
   N->>S: save Compensated (FailureKind Cancelled)`,
       notes: [
-        "Pending, Running and Waiting sagas can be cancelled. Finished or compensating ones answer 409 (NotCancellable).",
+        "Pending, Running and Waiting sagas can be cancelled. Finished, skipped or compensating ones answer 409 (NotCancellable).",
         "A second request answers AlreadyRequested.",
         "The cost of never losing a cancellation is possibly repeating one step, which steps must allow anyway.",
       ],
@@ -658,6 +658,7 @@ const DOCS = {
         "Nothing is stored for the schedule itself: the occurrence time is in the correlation ID.",
         "After a restart, only the latest missed occurrence starts, and only within MisfireThreshold.",
         "If the saga is single-instance and one is still active, the occurrence is skipped, not queued.",
+        "A skipped occurrence is stored as a Skipped saga with the same correlation ID, so an instance that starts it later gets Duplicate.",
       ],
     },
   ],
@@ -668,6 +669,7 @@ const DOCS = {
       title: "Saga states",
       diagram: `stateDiagram-v2
   [*] --> Pending: StartAsync or a schedule
+  [*] --> Skipped: scheduled occurrence blocked by SingleInstance
   Pending --> Running: claimed by a worker
   Running --> Waiting: a step polls or is retried later
   Waiting --> Running: due again (NextRunAtUtc)
@@ -678,10 +680,11 @@ const DOCS = {
   Compensating --> Failed: a compensation failed after its retries
   Completed --> [*]
   Compensated --> [*]
-  Failed --> [*]: needs manual action`,
+  Failed --> [*]: needs manual action
+  Skipped --> [*]: never runs`,
       notes: [
         "Active statuses (claimable): Pending, Running, Waiting, Compensating.",
-        "Finished statuses: Completed, Compensated, Failed. NextRunAtUtc is null once finished.",
+        "Finished statuses: Completed, Compensated, Failed, Skipped. NextRunAtUtc is null once finished.",
         "A single-instance saga releases its slot on Completed or Compensated, and on Failed only if FailedBlocksNewStarts is off.",
       ],
     },
@@ -760,12 +763,15 @@ const DOCS = {
   D --> ST["StartAsync with correlation<br/>schedule:name:yyyyMMddTHHmmssZ"]
   ST -- Created --> NX
   ST -- Duplicate --> NX
-  ST -- AlreadyRunning --> SKP[Skipped, logged] --> NX
+  ST -- AlreadyRunning --> SKP["Skipped, logged:<br/>store a Skipped saga"]
+  SKP -- stored or already decided --> NX
+  SKP -- store error --> RR["Store it again after ScanInterval<br/>(never start it)"] --> NX
   ST -- "Validate rejects" --> RJ
   ST -- store error --> RE[Try again after ScanInterval] --> NX
   NX([Sleep until the next occurrence, at most 1 minute])`,
       notes: [
         "Older occurrences in the window are counted as misfired, except on the first check after startup.",
+        "An unrecorded skip is retried before anything else on that schedule, until it is past MisfireThreshold.",
         "Daylight saving: a skipped time runs when the clocks change; a repeated time runs once, the first time.",
         "The scheduler runs on every instance with WorkerEnabled; the correlation index makes each occurrence start once.",
       ],
@@ -775,7 +781,7 @@ const DOCS = {
   // The dependency tree. deps: constructor dependencies (or what the type uses); impl: implementations of an interface.
   types: [
     { name: "SagaWorker", asm: "Core", kind: "class", vis: "internal", role: "Hosted service: claims due sagas and runs them", deps: ["SagaRegistry", "ISagaWorkQueue", "SagaEngine", "ISagaStoreInitializer", "SagaWorkSignal", "TimeProvider"], root: true },
-    { name: "SagaScheduler", asm: "Core", kind: "class", vis: "internal", role: "Hosted service: starts sagas on CRON schedules", deps: ["SagaScheduleRegistry", "ISagaClient", "SagaScheduleOptions", "CronExpression", "SagaDiagnostics", "TimeProvider"], root: true },
+    { name: "SagaScheduler", asm: "Core", kind: "class", vis: "internal", role: "Hosted service: starts sagas on CRON schedules", deps: ["SagaScheduleRegistry", "ISagaClient", "SkippedOccurrenceRecorder", "SagaScheduleOptions", "CronExpression", "SagaDiagnostics", "TimeProvider"], root: true },
     { name: "SagaEndpoints", asm: "Api", kind: "class", vis: "internal", role: "The handlers MapSagaEndpoints maps: start, read, history, cancel", deps: ["ISagaClient"], root: true },
     { name: "SagaApiJsonOptionsSetup", asm: "Api", kind: "class", vis: "internal", role: "Registered by AddApi: adds the API bodies' source-generated JSON to the host", deps: [], root: true },
     { name: "ISagaClient", asm: "Core", kind: "interface", vis: "public", role: "Starts, reads and cancels sagas", impl: ["SagaClient"], root: true },
@@ -791,6 +797,7 @@ const DOCS = {
     { name: "StepDefinition", asm: "Core", kind: "class", vis: "internal", role: "A declared step: name, factory, options from code", deps: ["SagaStep<TData>", "StepOptions"] },
     { name: "SagaScheduleRegistry", asm: "Core", kind: "class", vis: "internal", role: "Every schedule, checked against its saga at startup", deps: ["SagaRegistry", "SagaSchedule"] },
     { name: "SagaSchedule", asm: "Core", kind: "class", vis: "internal", role: "A schedule: saga type, data factory, correlation IDs", deps: ["ScheduledOccurrence"] },
+    { name: "SkippedOccurrenceRecorder", asm: "Core", kind: "class", vis: "internal", role: "Stores a skipped occurrence as a Skipped saga", deps: ["SagaRegistry", "ISagaRepository", "TimeProvider"] },
     { name: "CronExpression", asm: "Core", kind: "class", vis: "internal", role: "Parses CRON and finds the next occurrence in a time zone", deps: [] },
     { name: "SagaWorkSignal", asm: "Core", kind: "class", vis: "internal", role: "Wakes the local worker when a saga is created", deps: [] },
     { name: "SagaDiagnostics", asm: "Core", kind: "class", vis: "internal", role: "Meter and ActivitySource named SagaOrchestrator", deps: [] },
@@ -1134,7 +1141,7 @@ POST /sagas/{id}/cancel` },
       points: [
         "Five fields (minute hour day-of-month month day-of-week) or six with seconds; lists, ranges, steps, names, @daily-style macros.",
         "TimeZone (IANA or Windows id, default UTC), Enabled, MisfireThreshold (default 1 hour): set in code, overridden by Schedules:{name}.",
-        "Only the latest missed occurrence starts after downtime; an occurrence blocked by SingleInstance is skipped.",
+        "Only the latest missed occurrence starts after downtime; an occurrence blocked by SingleInstance is skipped and stored as a Skipped saga.",
       ],
       code: [
         { label: "Program.cs", lang: "cs", code: `.AddSchedule(ClientSaga.ScheduleName, ClientSaga.Name, "*/5 * * * *", occurrence => new ClientSagaData

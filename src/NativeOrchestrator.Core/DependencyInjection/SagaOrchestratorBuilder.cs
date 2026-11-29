@@ -58,7 +58,7 @@ public sealed class SagaOrchestratorBuilder
   /// <summary>
   /// Starts a saga on a CRON schedule. Every instance with the worker enabled runs the schedule; each occurrence starts
   /// one saga, whichever instance gets there first. If the saga is <see cref="SagaOptions.SingleInstance"/> and one is
-  /// still active, the occurrence is skipped.
+  /// still active, the occurrence is skipped and stored as a <see cref="SagaStatus.Skipped"/> saga.
   /// </summary>
   /// <typeparam name="TData">The saga's data type. It must match the saga's.</typeparam>
   /// <param name="name">

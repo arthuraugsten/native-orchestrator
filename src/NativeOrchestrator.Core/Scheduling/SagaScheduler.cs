@@ -17,6 +17,7 @@ internal sealed class SagaScheduler : BackgroundService
 
   private readonly SagaScheduleRegistry _registry;
   private readonly ISagaClient _client;
+  private readonly SkippedOccurrenceRecorder _recorder;
   private readonly IOptionsMonitor<SagaScheduleOptions> _scheduleOptions;
   private readonly SagaOrchestratorOptions _options;
   private readonly TimeProvider _timeProvider;
@@ -26,10 +27,13 @@ internal sealed class SagaScheduler : BackgroundService
   // Per schedule: occurrences up to this time have been handled by this instance.
   private readonly Dictionary<string, DateTimeOffset> _handledUntil = [with(StringComparer.Ordinal)];
   private readonly Dictionary<string, CronExpression> _parsed = [with(StringComparer.Ordinal)];
+  // Per schedule: a skipped occurrence that couldn't be recorded yet.
+  private readonly Dictionary<string, SkippedOccurrence> _unrecorded = [with(StringComparer.Ordinal)];
 
   public SagaScheduler(
     SagaScheduleRegistry registry,
     ISagaClient client,
+    SkippedOccurrenceRecorder recorder,
     IOptionsMonitor<SagaScheduleOptions> scheduleOptions,
     IOptions<SagaOrchestratorOptions> options,
     TimeProvider timeProvider,
@@ -38,6 +42,7 @@ internal sealed class SagaScheduler : BackgroundService
   {
     _registry = registry;
     _client = client;
+    _recorder = recorder;
     _scheduleOptions = scheduleOptions;
     _options = options.Value;
     _timeProvider = timeProvider;
@@ -115,6 +120,11 @@ internal sealed class SagaScheduler : BackgroundService
     CancellationToken cancellationToken)
   {
     var earliest = now - options.MisfireThreshold;
+
+    // Later occurrences wait until an earlier skip is recorded: the store is most likely unavailable anyway.
+    if (_unrecorded.TryGetValue(schedule.Name, out var unrecorded) && await RecordSkippedAsync(schedule, unrecorded, earliest, cancellationToken).ConfigureAwait(false))
+      return true;
+
     // On the first check (startup), earlier occurrences are unknown territory (another instance may have started
     // them), so only the latest one within the threshold is considered, and none are counted as missed.
     var known = _handledUntil.TryGetValue(schedule.Name, out var handled);
@@ -200,6 +210,42 @@ internal sealed class SagaScheduler : BackgroundService
     }
 
     _handledUntil[schedule.Name] = now;
+
+    if (result.Outcome != SagaStartOutcome.AlreadyRunning)
+      return false;
+
+    var skipped = new SkippedOccurrence(schedule.SagaType, schedule.CorrelationId(scheduledAt), scheduledAt, data, result.SagaId);
+
+    return await RecordSkippedAsync(schedule, skipped, earliest, cancellationToken).ConfigureAwait(false);
+  }
+
+  /// <summary>
+  /// Records a skipped occurrence. Returns whether it failed and should be tried again soon. Only the record is tried
+  /// again, never the start. It is given up once the occurrence is past the misfire threshold, when no instance that
+  /// starts later would run it.
+  /// </summary>
+  private async Task<bool> RecordSkippedAsync(
+    SagaSchedule schedule,
+    SkippedOccurrence skipped,
+    DateTimeOffset earliest,
+    CancellationToken cancellationToken)
+  {
+    if (skipped.ScheduledAtUtc >= earliest)
+    {
+      try
+      {
+        await _recorder.RecordAsync(skipped, cancellationToken).ConfigureAwait(false);
+      }
+      catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
+      {
+        SagaLog.OccurrenceSkipNotRecorded(_logger, ex, schedule.Name, skipped.ScheduledAtUtc, _options.ScanInterval);
+        _unrecorded[schedule.Name] = skipped;
+
+        return true;
+      }
+    }
+
+    _unrecorded.Remove(schedule.Name);
 
     return false;
   }

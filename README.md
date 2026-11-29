@@ -74,7 +74,7 @@ The endpoints (`/health` is the app's own):
 | `POST /sagas/{sagaType}` with `{ "data": {...}, "correlationId": "..." }` | `202` with `{ sagaId, created, outcome, statusUrl }`. The same correlation ID returns the existing saga (`created: false`, `outcome: "Duplicate"`). For a single-instance saga that is already active (or failed), `409` with that saga (`outcome: "AlreadyRunning"`). `400` for invalid data, `404` for an unknown type. |
 | `GET /sagas/{id}` | The saga: status, current step, data, steps (with checks and errors), failure. |
 | `GET /sagas/{id}/history` | Its history, oldest first. |
-| `POST /sagas/{id}/cancel` | `202` (requested), `409` (finished or already compensating), `404`. |
+| `POST /sagas/{id}/cancel` | `202` (requested), `409` (finished, skipped or already compensating), `404`. |
 | `GET /health` | Checks the saga database. |
 
 ## How it works
@@ -100,6 +100,8 @@ Pending ─► Running ⇄ Waiting ─► Completed
               ▼
         Compensating ─► Compensated          (every succeeded step undone, latest first)
               └───────► Failed               (a compensation failed after its retries: needs manual action)
+
+Skipped    (a scheduled occurrence blocked by a single-instance saga: stored, never run)
 ```
 
 **A step's run** (`SagaStepExecutor`):
@@ -192,7 +194,7 @@ through the saga's `Validate`.
 | --- | --- |
 | An occurrence is due | Every instance with the worker enabled tries to start it, with the correlation ID `schedule:{name}:{yyyyMMddTHHmmssZ}`. The correlation index lets exactly one create the saga. |
 | The app was down when an occurrence was due | On startup, only the latest missed occurrence starts, and only if it's within `MisfireThreshold` (default 1 hour). Older ones are skipped, never backfilled. |
-| The saga is `SingleInstance` and one is still active | The occurrence is skipped (and logged), not queued. An instance that starts later, within the threshold, may still start it. |
+| The saga is `SingleInstance` and one is still active | The occurrence is skipped, not queued: it is logged and stored as a `Skipped` saga with the occurrence's correlation ID, so no instance starts it later. If storing it fails, only that is tried again, every `ScanInterval`, while it's within the threshold. |
 | The store is unavailable | The occurrence is tried again every `ScanInterval` while it's within the threshold. |
 | The factory throws or `Validate` rejects the data | The occurrence is skipped and logged; it isn't retried. |
 | A daylight-saving change skips the time | It runs when the clocks change. |
@@ -319,6 +321,9 @@ Package versions are central (`Directory.Packages.props`). Warnings are errors.
 - Steps run in sequence; parallel branches and waiting for external events (webhooks) aren't built yet.
 - Polling checks stay in history only as counts; the first wait is recorded, not each check.
 - Finished sagas aren't archived or deleted yet: add a retention job for `Sagas` and `SagaHistory`. Schedules add a
-  saga row per occurrence.
+  saga row per occurrence, including the skipped ones.
+- A skipped occurrence can still be started by another instance before its `Skipped` row is stored: if the blocking saga
+  finishes in that time, or the instance stops before storing it.
+- When upgrading, instances of the previous version can't read `Skipped` sagas.
 - Renaming or removing a step breaks compensation of sagas already past it; version saga definitions before changing
   them.
