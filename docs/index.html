@@ -472,9 +472,9 @@ const DOCS = {
   SampleApp --> Core
   SampleApp --> Api
   Api["NativeOrchestrator.Api<br/>AddApi, MapSagaEndpoints"] --> Core
-  SqlServer["NativeOrchestrator.Data.SqlServer<br/>UseSqlServer, EF Core store, locking claim, migrations"] --> Core
+  SqlServer["NativeOrchestrator.Data.SqlServer<br/>UseSqlServer, EF Core store, locking claim, maintenance store, migrations"] --> Core
   InMemory["NativeOrchestrator.Data.InMemory<br/>UseInMemoryStore"] --> Core
-  Core["NativeOrchestrator.Core<br/>base classes, engine, scheduler, client, store contracts"]
+  Core["NativeOrchestrator.Core<br/>base classes, engine, scheduler, maintenance, client, store contracts"]
   CoreTests["Core.Tests"] -.-> Core
   CoreTests -.-> InMemory
   SqlTests["Data.SqlServer.Tests<br/>Testcontainers"] -.-> SqlServer
@@ -661,6 +661,35 @@ const DOCS = {
         "A skipped occurrence is stored as a Skipped saga with the same correlation ID, so an instance that starts it later gets Duplicate.",
       ],
     },
+    {
+      id: "maintenance",
+      title: "Maintenance on one instance",
+      diagram: `sequenceDiagram
+  autonumber
+  participant MA as Maintenance on A
+  participant MB as Maintenance on B
+  participant DB as SQL Server
+  participant W as Workers
+  Note over MA,MB: both wake at the occurrence (03:00)
+  MA->>DB: UPDATE MaintenanceLeases SET token A WHERE not completed and lease free
+  DB-->>MA: 1 row, Acquired
+  MB->>DB: same UPDATE (token B)
+  DB-->>MB: 0 rows, Held
+  loop each batch of BatchSize
+    MA->>DB: finished, unleased, older than retention: UPDLOCK, READPAST, ROWLOCK
+    W->>DB: claim and save active sagas (other rows, not blocked)
+    MA->>DB: delete history and steps in chunks, then the sagas
+    MA->>DB: renew lease (token A)
+  end
+  MA->>DB: complete: LastCompletedOccurrenceUtc = 03:00, free the lease
+  MB->>DB: next check: AlreadyCompleted, skipped`,
+      notes: [
+        "The lease row is taken with one conditional UPDATE, so racing instances can't both win and can't deadlock.",
+        "If the instance running it stops, the lease expires and another instance runs the occurrence again within MisfireThreshold; the purge is idempotent.",
+        "An error releases the lease; the occurrence is tried again at the next check (at most a minute later).",
+        "The purge is the deadlock victim (DEADLOCK_PRIORITY LOW) and never escalates to a table lock, so workers keep running.",
+      ],
+    },
   ],
 
   activities: [
@@ -776,12 +805,42 @@ const DOCS = {
         "The scheduler runs on every instance with WorkerEnabled; the correlation index makes each occurrence start once.",
       ],
     },
+    {
+      id: "maintenance",
+      title: "Maintenance service",
+      diagram: `flowchart TD
+  A([Maintenance wakes]) --> EN{Enabled?}
+  EN -- no --> NX
+  EN -- yes --> O{"Latest occurrence due,<br/>within MisfireThreshold?"}
+  O -- none --> NX
+  O -- yes --> T[For each maintenance task]
+  T --> K{Completed here already?}
+  K -- yes --> NX
+  K -- no --> L["TryAcquireLeaseAsync(task, occurrence)"]
+  L -- AlreadyCompleted --> C[Remember it] --> NX
+  L -- Held --> NX
+  L -- store error --> NX
+  L -- Acquired --> P["Purge a batch: finished, unleased,<br/>CompletedAtUtc before now - RetentionDays"]
+  P --> F{"Full batch?"}
+  F -- no --> CO["CompleteAsync: record the occurrence,<br/>free the lease"] --> NX
+  F -- yes --> R{Lease renewed?}
+  R -- no --> LL[Stop: lost, another instance takes over] --> NX
+  R -- yes --> D[Wait BatchDelay] --> P
+  P -- error --> RL[Release the lease, try again at the next check] --> NX
+  NX([Sleep until the next occurrence, at most 1 minute])`,
+      notes: [
+        "Statuses purged: Completed, Compensated, Skipped; Failed too with IncludeFailed, never while it holds its single-instance key.",
+        "Active sagas are never purged, however old; age counts from CompletedAtUtc.",
+        "Runs on every instance with WorkerEnabled; the lease makes each occurrence run on one of them.",
+      ],
+    },
   ],
 
   // The dependency tree. deps: constructor dependencies (or what the type uses); impl: implementations of an interface.
   types: [
     { name: "SagaWorker", asm: "Core", kind: "class", vis: "internal", role: "Hosted service: claims due sagas and runs them", deps: ["SagaRegistry", "ISagaWorkQueue", "SagaEngine", "ISagaStoreInitializer", "SagaWorkSignal", "TimeProvider"], root: true },
     { name: "SagaScheduler", asm: "Core", kind: "class", vis: "internal", role: "Hosted service: starts sagas on CRON schedules", deps: ["SagaScheduleRegistry", "ISagaClient", "SkippedOccurrenceRecorder", "SagaScheduleOptions", "CronExpression", "SagaDiagnostics", "TimeProvider"], root: true },
+    { name: "SagaMaintenanceService", asm: "Core", kind: "class", vis: "internal", role: "Hosted service: runs maintenance tasks on a CRON schedule, one instance per occurrence", deps: ["ISagaMaintenanceTask", "ISagaMaintenanceStore", "SagaMaintenanceOptions", "MaintenanceRun", "CronExpression", "TimeProvider"], root: true },
     { name: "SagaEndpoints", asm: "Api", kind: "class", vis: "internal", role: "The handlers MapSagaEndpoints maps: start, read, history, cancel", deps: ["ISagaClient"], root: true },
     { name: "SagaApiJsonOptionsSetup", asm: "Api", kind: "class", vis: "internal", role: "Registered by AddApi: adds the API bodies' source-generated JSON to the host", deps: [], root: true },
     { name: "ISagaClient", asm: "Core", kind: "interface", vis: "public", role: "Starts, reads and cancels sagas", impl: ["SagaClient"], root: true },
@@ -799,10 +858,14 @@ const DOCS = {
     { name: "SagaSchedule", asm: "Core", kind: "class", vis: "internal", role: "A schedule: saga type, data factory, correlation IDs", deps: ["ScheduledOccurrence"] },
     { name: "SkippedOccurrenceRecorder", asm: "Core", kind: "class", vis: "internal", role: "Stores a skipped occurrence as a Skipped saga", deps: ["SagaRegistry", "ISagaRepository", "TimeProvider"] },
     { name: "CronExpression", asm: "Core", kind: "class", vis: "internal", role: "Parses CRON and finds the next occurrence in a time zone", deps: [] },
+    { name: "ISagaMaintenanceTask", asm: "Core", kind: "interface", vis: "internal", role: "A maintenance job, run under its own lease", impl: ["PurgeFinishedSagasTask"] },
+    { name: "PurgeFinishedSagasTask", asm: "Core", kind: "class", vis: "internal", role: "Deletes finished sagas older than RetentionDays, in batches", deps: ["ISagaMaintenanceStore", "MaintenanceRun", "SagaDiagnostics", "TimeProvider"] },
+    { name: "MaintenanceRun", asm: "Core", kind: "class", vis: "internal", role: "One run of a task: its lease, options and lease renewal", deps: ["ISagaMaintenanceStore", "TimeProvider"] },
     { name: "SagaWorkSignal", asm: "Core", kind: "class", vis: "internal", role: "Wakes the local worker when a saga is created", deps: [] },
     { name: "SagaDiagnostics", asm: "Core", kind: "class", vis: "internal", role: "Meter and ActivitySource named SagaOrchestrator", deps: [] },
     { name: "ISagaRepository", asm: "Core", kind: "interface", vis: "public", role: "Store: create, read, history, request cancellation", impl: ["InMemorySagaStore", "EntityFrameworkSagaStore"] },
     { name: "ISagaWorkQueue", asm: "Core", kind: "interface", vis: "public", role: "Store: claim, renew, save (fenced), release", impl: ["InMemorySagaStore", "EntityFrameworkSagaStore"] },
+    { name: "ISagaMaintenanceStore", asm: "Core", kind: "interface", vis: "public", role: "Store: maintenance task leases and the purge of finished sagas", impl: ["InMemorySagaStore", "SqlServerSagaMaintenanceStore"] },
     { name: "ISagaStoreInitializer", asm: "Core", kind: "interface", vis: "public", role: "Prepares the store when the worker starts", impl: ["SagaDatabaseInitializer"] },
     { name: "IRetryPolicy", asm: "Core", kind: "interface", vis: "public", role: "Decides whether a failed attempt is retried and when", impl: ["DefaultRetryPolicy"] },
     { name: "DefaultRetryPolicy", asm: "Core", kind: "class", vis: "public", role: "Retries up to MaxAttempts with the backoff strategy", deps: ["IBackoffStrategy"] },
@@ -818,14 +881,16 @@ const DOCS = {
     { name: "StepOptions", asm: "Core", kind: "class", vis: "public", role: "Per-step overrides: timeouts, retries, polling, ContinueOnError", deps: [] },
     { name: "SagaOptions", asm: "Core", kind: "class", vis: "public", role: "Per-saga options, named by saga type", deps: [] },
     { name: "SagaScheduleOptions", asm: "Core", kind: "class", vis: "public", role: "Cron, TimeZone, Enabled, MisfireThreshold", deps: [] },
+    { name: "SagaMaintenanceOptions", asm: "Core", kind: "class", vis: "public", role: "RetentionDays, Cron, TimeZone, Enabled, IncludeFailed, batches, lease", deps: [] },
     { name: "ScheduledOccurrence", asm: "Core", kind: "record", vis: "public", role: "Passed to a schedule's data factory", deps: [] },
     { name: "TimeProvider", asm: ".NET", kind: "class", vis: "public", role: "The clock; FakeTimeProvider in tests", deps: [] },
     { name: "InMemorySagaStore", asm: "Data.InMemory", kind: "class", vis: "public", role: "Store for tests and local experiments (UseInMemoryStore)", deps: [] },
     { name: "EntityFrameworkSagaStore", asm: "Data.SqlServer", kind: "class", vis: "internal", role: "The SQL Server store, built on EF Core", deps: ["SagaDbContext", "ISagaClaimStrategy"] },
-    { name: "SagaDbContext", asm: "Data.SqlServer", kind: "class", vis: "internal", role: "Sagas, SagaSteps, SagaHistory in the saga schema", deps: [] },
+    { name: "SagaDbContext", asm: "Data.SqlServer", kind: "class", vis: "internal", role: "Sagas, SagaSteps, SagaHistory, MaintenanceLeases in the saga schema", deps: [] },
     { name: "ISagaClaimStrategy", asm: "Data.SqlServer", kind: "interface", vis: "internal", role: "How due sagas are leased (UseLockingClaim picks one)", impl: ["DefaultClaimStrategy", "SqlServerClaimStrategy"] },
     { name: "DefaultClaimStrategy", asm: "Data.SqlServer", kind: "class", vis: "internal", role: "Provider-neutral ExecuteUpdate claim", deps: ["SagaDbContext"] },
     { name: "SqlServerClaimStrategy", asm: "Data.SqlServer", kind: "class", vis: "internal", role: "UPDLOCK, READPAST, ROWLOCK claim", deps: ["SagaDbContext"] },
+    { name: "SqlServerSagaMaintenanceStore", asm: "Data.SqlServer", kind: "class", vis: "internal", role: "Lease rows in MaintenanceLeases; batched purge with UPDLOCK, READPAST", deps: ["SagaDbContext"] },
     { name: "SagaDatabaseInitializer", asm: "Data.SqlServer", kind: "class", vis: "internal", role: "Applies migrations when ApplyMigrationsOnStartup is on", deps: ["SagaDbContext"] },
     { name: "LoggingSagaObserver", asm: "SampleApp", kind: "class", vis: "public", role: "Example observer in the app", deps: [] },
     { name: "ClientSaga", asm: "SampleApp", kind: "class", vis: "public", role: "The app's saga: provision, then synchronize; single-instance, every 5 minutes", deps: ["ProvisionClientStep", "SynchronizeClientStep"] },
@@ -1155,6 +1220,27 @@ POST /sagas/{id}/cancel` },
       ],
     },
     {
+      id: "maintenance",
+      group: "Operate",
+      title: "Maintenance (retention)",
+      summary: "AddMaintenance deletes sagas that finished more than RetentionDays ago, with their steps and history, on a CRON schedule. Every instance runs the schedule; a lease in the store lets one of them run each occurrence.",
+      points: [
+        "Deletes Completed, Compensated and Skipped sagas (Failed too with IncludeFailed); never active or leased sagas, nor a Failed one that holds its single-instance key.",
+        "Age counts from CompletedAtUtc. The default schedule is every day at 03:00 UTC.",
+        "Batches of BatchSize (at most 4000), each a short transaction that skips locked rows and is the deadlock victim, so workers aren't blocked.",
+        "Validated at startup: the store must implement ISagaMaintenanceStore, and the retention must be longer than every schedule's MisfireThreshold.",
+      ],
+      code: [
+        { label: "Program.cs", lang: "cs", code: `.AddMaintenance(retentionDays: 30)` },
+        { label: "Other schedule and options", lang: "cs", code: `.AddMaintenance(30, "0 2 * * SUN", maintenance =>
+{
+  maintenance.TimeZone = "Europe/Lisbon";
+  maintenance.IncludeFailed = true;
+})` },
+        { label: "appsettings.json", lang: "json", code: `"Maintenance": { "Cron": "0 3 * * *", "TimeZone": "UTC", "Enabled": true, "IncludeFailed": false, "BatchSize": 500 }` },
+      ],
+    },
+    {
       id: "hooks",
       group: "Extend",
       title: "Hooks and observers",
@@ -1247,7 +1333,7 @@ internal sealed partial class AppJsonContext : JsonSerializerContext;` },
       points: [
         "UseSqlServer (NativeOrchestrator.Data.SqlServer) adds the store, migrations and the locking claim (UPDLOCK, READPAST). It targets SQL Server 2025 (EF Core compatibility level 170) and stores saga data in a native json column (step state stays nvarchar(max), since it can be a bare JSON scalar). It uses EF Core internally; AddHealthChecks().AddSqlServerSagaStore() checks the database.",
         "UseInMemoryStore (NativeOrchestrator.Data.InMemory) keeps sagas in memory, for tests and local experiments.",
-        "A custom store is its own NativeOrchestrator.Data.{Provider} project that references Core only. It implements ISagaRepository and ISagaWorkQueue with any data access (EF Core isn't required) and must pass SagaStoreContractTests.",
+        "A custom store is its own NativeOrchestrator.Data.{Provider} project that references Core only. It implements ISagaRepository and ISagaWorkQueue with any data access (EF Core isn't required) and must pass SagaStoreContractTests. To support AddMaintenance, it also implements ISagaMaintenanceStore and passes SagaMaintenanceStoreContractTests.",
         "SagaRecord and StepRecord have private setters, since only the engine changes them. A store that doesn't use EF Core rebuilds them with SagaRecord.Restore and StepRecord.Restore, calls IncrementVersion after a save, and can use RequestCancellation for the cancellation rules.",
       ],
       code: [
@@ -1304,7 +1390,7 @@ public async Task A_failed_step_compensates_the_succeeded_ones()
   ],
 
   configuration: [
-    ["SagaOrchestrator", "WorkerEnabled", "true", "Runs the worker and scheduler in this instance."],
+    ["SagaOrchestrator", "WorkerEnabled", "true", "Runs the worker, scheduler and maintenance in this instance."],
     ["SagaOrchestrator", "MaxConcurrency", "16", "Sagas run at once per instance."],
     ["SagaOrchestrator", "ScanInterval", "00:00:05", "How often the worker looks for due sagas; also the scheduler's retry delay."],
     ["SagaOrchestrator", "LeaseDuration / LeaseRenewalInterval", "5 min / 1 min", "How long a claim lasts and how often it is renewed."],
@@ -1318,6 +1404,8 @@ public async Task A_failed_step_compensates_the_succeeded_ones()
     ["SagaDefaults / Sagas:{name}", "SingleInstance / FailedBlocksNewStarts", "false / true", "One active saga of the type; whether a failed one keeps blocking."],
     ["Sagas:{name}:Steps:{step}", "Timeout, ExecutionTimeout, ContinueOnError, Retry, Polling, CompensationRetry", "from the saga", "Per-step overrides; configuration wins over code."],
     ["Schedules:{name}", "Cron, TimeZone, Enabled, MisfireThreshold", "code, UTC, true, 1 h", "Read at every wake-up, so changes apply without a restart."],
+    ["SagaOrchestrator:Maintenance", "RetentionDays, Cron, TimeZone, Enabled, IncludeFailed", "code, 0 3 * * *, UTC, true, false", "With AddMaintenance: what the purge deletes and when; configuration overrides code."],
+    ["SagaOrchestrator:Maintenance", "MisfireThreshold, BatchSize, BatchDelay, LeaseDuration", "1 h, 500, 100 ms, 5 min", "How late an occurrence still runs, batch size (at most 4000) and pause, and the lease on the occurrence."],
     ["SagaOrchestrator:SqlServer", "CommandTimeout, MaxRetryCount, UseLockingClaim, ApplyMigrationsOnStartup", "30 s, 6, true, false", "SQL Server store options."],
   ],
 };

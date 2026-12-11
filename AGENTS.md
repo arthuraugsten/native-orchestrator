@@ -43,6 +43,7 @@ Each line is a deliberate choice. Change one only on purpose, and update this ta
 | Schema                | Fixed `saga` schema; tables `Sagas`, `SagaSteps`, `SagaHistory`; unique `(SagaType, CorrelationId)` (filtered for nulls on SQL Server); index `(Status, NextRunAtUtc)`                                                                                                                                                      | A configurable schema conflicts with generated migrations.                                                                                                                                                                                             |
 | Single instance       | Opt-in `SingleInstance` (on for `client`, with `FailedBlocksNewStarts` off). The client sets `SagaRecord.ActiveInstanceKey` = saga type, unique where set. `SagaRun.Finish` clears it, but keeps it on `Failed` while `FailedBlocksNewStarts` (default on). A blocked start gets the holder as `AlreadyRunning`.                                   | The database enforces it across instances and racing starts. A failed saga needs manual action, so by default the next one waits until an operator clears the key.                                                                                     |
 | Scheduling            | Stateless: each instance computes occurrences (own parser in Core) and starts the latest due one with correlation ID `schedule:{name}:{time}`. Missed ones start only within `MisfireThreshold` (1 h); One blocked by `SingleInstance` is skipped and stored as a `Skipped` saga with its correlation ID (`SkippedOccurrenceRecorder`); a failed record is retried, never the start.                                                                          | The correlation index already gives exactly-once starts across instances, so no table or lease, and a `Skipped` row stops a later instance starting a blocked occurrence. A parser in Core keeps runtime code free of third-party packages.                                                                                      |
+| Maintenance           | `AddMaintenance(retentionDays, cron = "0 3 * * *")`: a `SagaMaintenanceService` (hosted, on every instance with the worker) runs internal `ISagaMaintenanceTask`s at each CRON occurrence; the first is `PurgeFinishedSagasTask`. Each task has a lease row (`saga.MaintenanceLeases`) taken with one conditional `UPDATE` that also records the last completed occurrence. The purge deletes finished sagas older than the retention (by `CompletedAtUtc`), never active or leased ones, and `Failed` only with `IncludeFailed` and never while they hold their `ActiveInstanceKey`. SQL Server deletes in batches (`UPDLOCK, READPAST, ROWLOCK`, children in chunks of 4000, `DEADLOCK_PRIORITY LOW`), `BatchSize` at most 4000. The store side is `ISagaMaintenanceStore`, separate from the other store interfaces. | Exactly one instance per occurrence without a distributed lock service, recovery by lease expiry, and no blocking of workers: the purge touches only rows workers don't, skips locked rows, takes locks in the save's order and stays below lock escalation. A separate interface keeps maintenance optional for a store. Retention must exceed every schedule's `MisfireThreshold`, or a purged occurrence could start again. |
 | Execution model       | A saga advances in **runs**: claim → run steps until one must wait → save → release. It is saved after every step (checkpoint).                                                                                                                                                                                             | Long sagas without memory or threads held. A crash repeats at most one step.                                                                                                                                                                           |
 | Delivery              | Steps run **at least once**. `context.IdempotencyKey` = `{sagaId:N}:{step}` (`:compensate` for compensation), stable across retries. The HTTP base classes send it as `Idempotency-Key`.                                                                                                                                    | Exactly-once isn't possible with external systems. The key lets them ignore repeats. (The first plan included the attempt number; it was dropped, because a key that changes on retry defeats deduplication.)                                          |
 | Concurrency           | A **lease** (owner, token, expiry) for mutual exclusion, plus an `int Version` concurrency token on every save. A save needs the current token _and_ the version it read.                                                                                                                                                   | The lease stops two instances running the same saga. The version stops a stale save overwriting newer state.                                                                                                                                           |
@@ -87,21 +88,22 @@ src/
     Retries/             IRetryPolicy, DefaultRetryPolicy, IBackoffStrategy, ExponentialBackoffStrategy, RetryOptions
     Leasing/             LeaseKeeper, SagaLease, ClaimedSaga, SagaClaimRequest
     Running/             SagaWorker, SagaEngine, SagaRun, SagaWorkSignal
-    Storage/             ISagaRepository, ISagaWorkQueue, ISagaStoreInitializer, SagaRecord, StepRecord, history, exceptions
+    Storage/             ISagaRepository, ISagaWorkQueue, ISagaMaintenanceStore, ISagaStoreInitializer, SagaRecord, StepRecord, history, exceptions
     Client/              ISagaClient, SagaClient, SagaStartResult, SagaSnapshot, UnknownSagaTypeException
     Registry/            SagaRegistration, SagaRegistry, SagaRuntime (AddSaga registrations to runnable sagas)
     Scheduling/          CronExpression, SagaScheduler, SagaScheduleOptions, SagaScheduleRegistry, ScheduledOccurrence, SkippedOccurrenceRecorder
+    Maintenance/         SagaMaintenanceService, SagaMaintenanceOptions, ISagaMaintenanceTask, PurgeFinishedSagasTask, MaintenanceLease*, SagaPurgeRequest
     Serialization/       ISagaSerializer, SystemTextJsonSagaSerializer, SagaSerializerOptions
     Observability/       SagaLog, SagaDiagnostics, ISagaLifecycleObserver
     DependencyInjection/ AddSagaOrchestrator, SagaOrchestratorBuilder, SagaOrchestratorOptions
   NativeOrchestrator.Api/                   # AddApi, MapSagaEndpoints, request/response records, handlers (internal)
   NativeOrchestrator.Data.InMemory/         # InMemorySagaStore, UseInMemoryStore (tests and local experiments)
-  NativeOrchestrator.Data.SqlServer/        # UseSqlServer, options, health check, SqlServerClaimStrategy
+  NativeOrchestrator.Data.SqlServer/        # UseSqlServer, options, health check, SqlServerClaimStrategy, SqlServerSagaMaintenanceStore
     EntityFrameworkCore/  SagaDbContext, mapping (Model/), EntityFrameworkSagaStore, claim strategies (internal)
     Migrations/
   NativeOrchestrator.SampleApp/             # example host: ClientSaga + schedule, ApiManagementService (in-memory simulation), observer
 tests/
-  Shared/                                   # SagaStoreContractTests, SagaTestHost, ScriptedSaga (linked into the Core and SQL Server test projects)
+  Shared/                                   # SagaStoreContractTests, SagaMaintenanceStoreContractTests, SagaTestHost, ScriptedSaga, MaintenanceStoreSpy (linked into the Core and SQL Server test projects)
   NativeOrchestrator.Core.Tests/
   NativeOrchestrator.Api.Tests/             # TestServer + in-memory store
   NativeOrchestrator.Data.SqlServer.Tests/  # Testcontainers
@@ -146,7 +148,8 @@ update [`docs/index.html`](docs/index.html) in the same change (rule 12).
 
 1. **Core has no database or web dependency.** Persistence goes through `ISagaRepository`/`ISagaWorkQueue`, and
    each provider lives in its own `NativeOrchestrator.Data.*` project.
-2. **Every store passes `SagaStoreContractTests`.** Change the contract (interface docs) and the contract tests together.
+2. **Every store passes `SagaStoreContractTests`** (and `SagaMaintenanceStoreContractTests` if it implements
+   `ISagaMaintenanceStore`). Change the contract (interface docs) and the contract tests together.
 3. **Nothing waits in memory across a poll or retry.** A step that must wait returns `StepResult.Poll(...)` or throws; it
    never sleeps.
 4. **Save after every step**, before the next one runs. Don't batch steps into one save.
@@ -177,6 +180,10 @@ update [`docs/index.html`](docs/index.html) in the same change (rule 12).
   `.http` file.
 - **Add a schedule:** `AddSchedule<TData>("name", "saga", "cron", occurrence => data)` after the saga's `AddSaga`;
   optional `Schedules:{name}` configuration. Keep the name stable: it is part of each occurrence's correlation ID.
+- **Add a maintenance task:** an internal `ISagaMaintenanceTask` in `Core/Maintenance/` (idempotent; renew the lease
+  with `MaintenanceRun.RenewLeaseAsync` during long work), registered in `AddMaintenance` with `TryAddEnumerable`. Its
+  `Name` is the lease row's key, so keep it stable. Store operations it needs go on `ISagaMaintenanceStore` and its
+  contract tests.
 - **Add a kind of step:** a base class in its own folder under `Core/Steps/` deriving from `SagaStep<TData>` (as
   `Steps/Polling/PollingSagaStep` does).
   Engine changes are only needed if it needs a new `StepResult` kind.
@@ -188,7 +195,9 @@ update [`docs/index.html`](docs/index.html) in the same change (rule 12).
 - **Add a store:** a `NativeOrchestrator.Data.{Provider}` project that references Core only and implements both
   interfaces with whatever data access suits the database (EF Core isn't required), plus a `Use{Provider}(...)`
   extension in the `NativeOrchestrator` namespace. Rebuild records with `SagaRecord.Restore`/`StepRecord.Restore`
-  and call `IncrementVersion` after each save. Then derive a test class from `SagaStoreContractTests`.
+  and call `IncrementVersion` after each save. Then derive a test class from `SagaStoreContractTests`. To support
+  `AddMaintenance`, also implement `ISagaMaintenanceStore` (`UseStore` registers it) and derive from
+  `SagaMaintenanceStoreContractTests`.
 - **Change saga or step state:** add or extend a method on `SagaRecord`/`StepRecord`; never add a public setter.
 - **Change the model:** edit `EntityFrameworkCore/Model/*Configuration.cs`, then add a migration, both in
   `NativeOrchestrator.Data.SqlServer`.
@@ -223,7 +232,8 @@ Ordered by what to do first. Items marked **(gap)** are gaps in the current impl
 - [ ] **Operations endpoints:** list and filter sagas (`GET /sagas?status=Failed&type=...`, paged); retry a failed
       compensation; resume or skip a step for a saga that needs manual action; release a failed single-instance saga
       (clear its `ActiveInstanceKey`, today done in SQL).
-- [ ] **Retention:** a background job that deletes or archives finished sagas and their history after N days.
+- [x] **Retention:** `AddMaintenance(retentionDays)` deletes finished sagas and their history on a CRON schedule.
+      Archiving before deleting is not built.
 - [ ] **Alerts** on `Failed` sagas (observer or query), on a growing number of due sagas (queue lag), and on lease losses.
 - [ ] Rate limiting on the start endpoint (`Microsoft.AspNetCore.RateLimiting`).
 
@@ -261,7 +271,10 @@ Ordered by what to do first. Items marked **(gap)** are gaps in the current impl
 - The provider-neutral claim can hand one saga to two instances under contention. It is safe (the second save is
   rejected) but repeats a step. Use the locking claim where the provider supports one.
 - Lifecycle events and saga hooks are at most once.
-- History and finished sagas grow without limit until retention exists. Schedules add one saga per occurrence.
+- History and finished sagas grow without limit unless `AddMaintenance` is used. Schedules add one saga per occurrence.
+- A maintenance batch that runs longer than `LeaseDuration` lets another instance take the occurrence over while the
+  first finishes its batch. Both purge (on different rows, thanks to `READPAST`), which is safe; the first stops at its
+  next lease renewal.
 - A skipped occurrence is recorded after the start is rejected, not in the same operation. Another instance can still
   start it if the blocking saga finishes in between, or if the recording instance stops first.
 - In a time zone with daylight saving, a schedule doesn't run during the repeated hour after its first pass.

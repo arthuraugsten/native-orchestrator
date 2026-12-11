@@ -2,6 +2,8 @@ using System.Text.Json;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Options;
 
 namespace NativeOrchestrator;
 
@@ -13,6 +15,7 @@ public sealed class SagaOrchestratorBuilder
   private readonly IConfiguration? _configuration;
   private readonly HashSet<string> _sagaNames = [with(StringComparer.Ordinal)];
   private readonly HashSet<string> _scheduleNames = [with(StringComparer.Ordinal)];
+  private bool _maintenanceAdded;
 
   internal SagaOrchestratorBuilder(IServiceCollection services, IConfiguration? configuration)
   {
@@ -106,16 +109,73 @@ public sealed class SagaOrchestratorBuilder
     return this;
   }
 
-  /// <summary>Uses a store that implements both <see cref="ISagaRepository"/> and <see cref="ISagaWorkQueue"/>, as a singleton.</summary>
+  /// <summary>
+  /// Adds maintenance: on a CRON schedule, deletes sagas that finished more than <paramref name="retentionDays"/> days
+  /// ago, with their steps and history. Every instance with the worker enabled runs the schedule, but each occurrence
+  /// runs on one instance only, which leases it in the store. Active sagas are never deleted, nor failed ones unless
+  /// <see cref="SagaMaintenanceOptions.IncludeFailed"/> is on. The store must implement <see cref="ISagaMaintenanceStore"/>.
+  /// </summary>
+  /// <param name="retentionDays">
+  /// How many days a finished saga is kept, counted from when it finished. At least 1, and longer than every schedule's
+  /// <see cref="SagaScheduleOptions.MisfireThreshold"/>.
+  /// </param>
+  /// <param name="cron">
+  /// When to run: five fields (<c>minute hour day-of-month month day-of-week</c>), six with seconds first, or a macro
+  /// such as <c>@daily</c>. Read in UTC unless <see cref="SagaMaintenanceOptions.TimeZone"/> is set. Defaults to every
+  /// day at 03:00.
+  /// </param>
+  /// <param name="configure">Sets further options in code. Configuration (<c>Maintenance</c>) overrides them.</param>
+  public SagaOrchestratorBuilder AddMaintenance(
+    int retentionDays,
+    string cron = SagaMaintenanceOptions.DefaultCron,
+    Action<SagaMaintenanceOptions>? configure = null)
+  {
+    ArgumentOutOfRangeException.ThrowIfLessThan(retentionDays, 1);
+    ArgumentException.ThrowIfNullOrWhiteSpace(cron);
+
+    if (_maintenanceAdded)
+      throw new InvalidOperationException("Maintenance is already added. Call AddMaintenance once, with every option.");
+
+    _maintenanceAdded = true;
+
+    var options = Services.AddOptions<SagaMaintenanceOptions>().Configure(o =>
+    {
+      o.RetentionDays = retentionDays;
+      o.Cron = cron;
+    });
+
+    if (configure is not null)
+      options.Configure(configure);
+
+    if (_configuration is not null)
+      options.Bind(_configuration.GetSection("Maintenance"));
+
+    options.ValidateOnStart();
+
+    Services.TryAddEnumerable(ServiceDescriptor.Singleton<IValidateOptions<SagaMaintenanceOptions>, SagaMaintenanceOptionsValidator>());
+    Services.TryAddEnumerable(ServiceDescriptor.Singleton<ISagaMaintenanceTask, PurgeFinishedSagasTask>());
+    Services.TryAddEnumerable(ServiceDescriptor.Singleton<IHostedService, SagaMaintenanceService>());
+
+    return this;
+  }
+
+  /// <summary>
+  /// Uses a store that implements both <see cref="ISagaRepository"/> and <see cref="ISagaWorkQueue"/>, as a singleton.
+  /// If it also implements <see cref="ISagaMaintenanceStore"/>, it is used for maintenance too.
+  /// </summary>
   /// <typeparam name="TStore">The store.</typeparam>
   public SagaOrchestratorBuilder UseStore<TStore>()
     where TStore : class, ISagaRepository, ISagaWorkQueue
   {
     Services.RemoveAll<ISagaRepository>();
     Services.RemoveAll<ISagaWorkQueue>();
+    Services.RemoveAll<ISagaMaintenanceStore>();
     Services.TryAddSingleton<TStore>();
     Services.AddSingleton<ISagaRepository>(services => services.GetRequiredService<TStore>());
     Services.AddSingleton<ISagaWorkQueue>(services => services.GetRequiredService<TStore>());
+
+    if (typeof(ISagaMaintenanceStore).IsAssignableFrom(typeof(TStore)))
+      Services.AddSingleton(services => (ISagaMaintenanceStore)services.GetRequiredService<TStore>());
 
     return this;
   }

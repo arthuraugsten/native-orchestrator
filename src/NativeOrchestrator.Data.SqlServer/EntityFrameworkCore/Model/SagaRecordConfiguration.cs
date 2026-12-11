@@ -40,5 +40,8 @@ internal sealed class SagaRecordConfiguration : IEntityTypeConfiguration<SagaRec
 
     // Claiming: due sagas by status and due time.
     builder.HasIndex(s => new { s.Status, s.NextRunAtUtc });
+
+    // Maintenance: finished sagas by completion time, oldest first.
+    builder.HasIndex(s => s.CompletedAtUtc);
   }
 }

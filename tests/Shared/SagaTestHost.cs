@@ -124,6 +124,10 @@ public sealed class SagaTestHost : IAsyncDisposable
   public Task<DateTimeOffset> RunSchedulesAsync() =>
     _services.GetServices<IHostedService>().OfType<SagaScheduler>().Single().RunDueAsync(CancellationToken.None);
 
+  /// <summary>Runs every maintenance task due now, as the maintenance service does when it wakes; returns when it would wake next.</summary>
+  public Task<DateTimeOffset> RunMaintenanceAsync() =>
+    _services.GetServices<IHostedService>().OfType<SagaMaintenanceService>().Single().RunDueAsync(CancellationToken.None);
+
   public ValueTask DisposeAsync() => _services.DisposeAsync();
 
   private async Task<Guid> StartTypedAsync(TestData data, string? correlationId)

@@ -3,8 +3,9 @@ using Microsoft.EntityFrameworkCore;
 namespace NativeOrchestrator.Data.SqlServer;
 
 /// <summary>
-/// The saga store's database context: sagas, their steps and their history, in the <c>saga</c> schema. The mapping has
-/// nothing specific to SQL Server; <see cref="SagaSqlServerDbContextOptions"/> supplies the provider and the migrations.
+/// The saga store's database context: sagas, their steps and their history, and maintenance leases, in the <c>saga</c>
+/// schema. The mapping has nothing specific to SQL Server; <see cref="SagaSqlServerDbContextOptions"/> supplies the
+/// provider and the migrations.
 /// </summary>
 internal sealed class SagaDbContext : DbContext
 {
@@ -24,6 +25,9 @@ internal sealed class SagaDbContext : DbContext
   /// <summary>Saga history, append-only.</summary>
   public DbSet<SagaHistoryEntry> History => Set<SagaHistoryEntry>();
 
+  /// <summary>Maintenance leases, one per maintenance task.</summary>
+  public DbSet<MaintenanceLeaseRow> MaintenanceLeases => Set<MaintenanceLeaseRow>();
+
   /// <inheritdoc />
   protected override void OnModelCreating(ModelBuilder modelBuilder)
   {
@@ -34,5 +38,6 @@ internal sealed class SagaDbContext : DbContext
     modelBuilder.ApplyConfiguration(new SagaRecordConfiguration());
     modelBuilder.ApplyConfiguration(new StepRecordConfiguration());
     modelBuilder.ApplyConfiguration(new SagaHistoryEntryConfiguration());
+    modelBuilder.ApplyConfiguration(new MaintenanceLeaseRowConfiguration());
   }
 }
