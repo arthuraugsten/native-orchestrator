@@ -15,6 +15,7 @@
     <File Path=".editorconfig" />
     <File Path="AGENTS.md" />
     <File Path="global.json" />
+    <File Path="nuget.config" />
     <File Path="Directory.Build.props" />
     <File Path="Directory.Build.targets" />
     <File Path="Directory.Packages.props" />
