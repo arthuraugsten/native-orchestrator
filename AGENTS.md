@@ -72,6 +72,7 @@ Each line is a deliberate choice. Change one only on purpose, and update this ta
 ```
 NativeOrchestrator.slnx
 global.json                    # .NET 11 SDK; Microsoft.Testing.Platform for dotnet test
+nuget.config                   # nuget.org as the only package source
 Directory.Build.props          # net11.0, nullable, warnings as errors, code style in build, XML docs for libraries
 Directory.Build.targets        # Polly guard
 Directory.Packages.props       # every package version
