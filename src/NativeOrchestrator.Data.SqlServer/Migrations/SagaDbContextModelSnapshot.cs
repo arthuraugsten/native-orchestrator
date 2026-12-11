@@ -16,7 +16,7 @@ partial class SagaDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261128001421_InitialCreate";
+    public override string LastMigrationId => "20261211134636_AddMaintenance";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -27,6 +27,33 @@ partial class SagaDbContextModelSnapshot : ModelSnapshot
             .HasAnnotation("Relational:MaxIdentifierLength", 128);
 
         SqlServerModelBuilderExtensions.UseIdentityColumns(modelBuilder);
+
+        modelBuilder.Entity("NativeOrchestrator.Data.SqlServer.MaintenanceLeaseRow", b =>
+            {
+                b.Property<string>("TaskName")
+                    .HasMaxLength(100)
+                    .HasColumnType("nvarchar(100)");
+
+                b.Property<DateTimeOffset?>("ExpiresAtUtc")
+                    .HasColumnType("datetimeoffset");
+
+                b.Property<DateTimeOffset?>("LastCompletedAtUtc")
+                    .HasColumnType("datetimeoffset");
+
+                b.Property<DateTimeOffset?>("LastCompletedOccurrenceUtc")
+                    .HasColumnType("datetimeoffset");
+
+                b.Property<string>("Owner")
+                    .HasMaxLength(200)
+                    .HasColumnType("nvarchar(200)");
+
+                b.Property<Guid?>("Token")
+                    .HasColumnType("uniqueidentifier");
+
+                b.HasKey("TaskName");
+
+                b.ToTable("MaintenanceLeases", "saga");
+            });
 
         modelBuilder.Entity("NativeOrchestrator.SagaHistoryEntry", b =>
             {
@@ -144,6 +171,8 @@ partial class SagaDbContextModelSnapshot : ModelSnapshot
                 b.HasIndex("ActiveInstanceKey")
                     .IsUnique()
                     .HasFilter("[ActiveInstanceKey] IS NOT NULL");
+
+                b.HasIndex("CompletedAtUtc");
 
                 b.HasIndex("SagaType", "CorrelationId")
                     .IsUnique()

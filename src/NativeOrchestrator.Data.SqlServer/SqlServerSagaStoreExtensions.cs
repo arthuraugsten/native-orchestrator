@@ -69,7 +69,12 @@ public static class SqlServerSagaStoreExtensions
         ? new SqlServerClaimStrategy()
         : new DefaultClaimStrategy());
 
-    return builder.UseEntityFrameworkCore((provider, dbContext) =>
+    builder.UseEntityFrameworkCore((provider, dbContext) =>
       SagaSqlServerDbContextOptions.Configure(dbContext, provider.GetRequiredService<IOptions<SqlServerSagaStoreOptions>>().Value));
+
+    // After UseEntityFrameworkCore, whose UseStore clears the maintenance store of a previous store.
+    services.AddSingleton<ISagaMaintenanceStore, SqlServerSagaMaintenanceStore>();
+
+    return builder;
   }
 }

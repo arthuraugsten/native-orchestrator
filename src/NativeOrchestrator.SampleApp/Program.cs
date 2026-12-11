@@ -23,6 +23,7 @@ builder.Services.AddSagaOrchestrator(configuration.GetSection("SagaOrchestrator"
   .UseSqlServer(
     configuration.GetSection("SagaOrchestrator:SqlServer"),
     sql => sql.ConnectionString = configuration.GetConnectionString("Sagas") ?? "")
+  .AddMaintenance(retentionDays: 30)
   .ConfigureSerializer(json => json.TypeInfoResolverChain.Insert(0, AppJsonContext.Default))
   .AddObserver<LoggingSagaObserver>()
   .AddApi();

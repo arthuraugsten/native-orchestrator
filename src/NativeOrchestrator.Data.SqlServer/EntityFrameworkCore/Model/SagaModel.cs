@@ -10,6 +10,7 @@ internal static class SagaModel
   public const string SagasTable = "Sagas";
   public const string StepsTable = "SagaSteps";
   public const string HistoryTable = "SagaHistory";
+  public const string MaintenanceLeasesTable = "MaintenanceLeases";
   public const string MigrationsHistoryTable = "__EFMigrationsHistory";
 
   // Shadow properties: kept by the store, not part of SagaRecord.
@@ -24,6 +25,7 @@ internal static class SagaModel
   public const int ActiveInstanceKeyLength = 200;
   public const int StepNameLength = 100;
   public const int OwnerLength = 200;
+  public const int TaskNameLength = 100;
   public const int EnumLength = 32;
 
   /// <summary>SQL Server 2025's native JSON type, for saga data (always a JSON object).</summary>

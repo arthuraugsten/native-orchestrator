@@ -17,7 +17,7 @@ change is saved to a database, so a saga can run for days and survive restarts a
 
 | Project | Kind | What it holds |
 | --- | --- | --- |
-| `src/NativeOrchestrator.Core` | class library | Base classes (`Saga<TData>`, `SagaStep<TData>`, `PollingSagaStep<TData, TOperation>`, `HttpSagaStep<TData>`, `HttpPollingSagaStep<TData>`), the engine, the worker, `ISagaClient`, options, retry and backoff policies, and the store contracts (`ISagaRepository`, `ISagaWorkQueue`, `SagaRecord`). No database code. |
+| `src/NativeOrchestrator.Core` | class library | Base classes (`Saga<TData>`, `SagaStep<TData>`, `PollingSagaStep<TData, TOperation>`, `HttpSagaStep<TData>`, `HttpPollingSagaStep<TData>`), the engine, the worker, `ISagaClient`, options, retry and backoff policies, scheduling, maintenance, and the store contracts (`ISagaRepository`, `ISagaWorkQueue`, `ISagaMaintenanceStore`, `SagaRecord`). No database code. |
 | `src/NativeOrchestrator.Api` | class library | The HTTP API: `AddApi()` and `MapSagaEndpoints()`, which start, read and cancel sagas. |
 | `src/NativeOrchestrator.Data.SqlServer` | class library | The SQL Server store: `UseSqlServer(...)`, its health check, the migrations and a locking claim query. Built on EF Core, which stays internal. |
 | `src/NativeOrchestrator.Data.InMemory` | class library | `UseInMemoryStore()`: a store in memory, for tests and local experiments. |
@@ -206,6 +206,34 @@ Nothing is stored for the schedule itself, so there is no extra table. The sched
 expression or time zone, an unknown saga or the wrong data type fails at startup. In the app, `client-every-5-minutes`
 starts `client` every 5 minutes. Its operations can take hours, so while one run is active the occurrences are skipped.
 
+## Maintenance
+
+`AddMaintenance` deletes old finished sagas on a CRON schedule, with their steps and history, so the tables don't grow
+without limit:
+
+```csharp
+.AddMaintenance(retentionDays: 30)                       // every day at 03:00 UTC
+.AddMaintenance(30, "0 2 * * SUN", maintenance =>        // or another schedule and options
+{
+  maintenance.TimeZone = "Europe/Lisbon";
+  maintenance.IncludeFailed = true;
+})
+```
+
+| What | Rule |
+| --- | --- |
+| Deleted | Sagas whose status is `Completed`, `Compensated` or `Skipped` (and `Failed` with `IncludeFailed`) and that finished (`CompletedAtUtc`) more than `RetentionDays` ago, with their `SagaSteps` and `SagaHistory` rows. Age counts from when a saga finished, so one that ran for 40 days and finished yesterday is kept. |
+| Never deleted | Active sagas, however old (`Pending`, `Running`, `Waiting`, `Compensating`); a leased saga; a `Failed` saga that still holds its single-instance key (it blocks new starts on purpose). |
+| One instance per occurrence | Every instance with the worker enabled runs the schedule, but an occurrence runs only on the instance that leases it: one row per task in `saga.MaintenanceLeases`, taken with a single conditional `UPDATE`. When it finishes, the occurrence is recorded as completed, so an instance that wakes later skips it. |
+| An instance stops mid-purge | Its lease expires (`LeaseDuration`, renewed after every batch) and another instance runs the occurrence again while it's within `MisfireThreshold`. The purge is idempotent, so a partial run is harmless. |
+| An error | The lease is released and the occurrence is tried again at the next check (at most a minute later) while it's within the threshold. |
+| Next to running workers | Each batch of `BatchSize` sagas is its own short transaction. On SQL Server it takes only finished, unleased rows with `UPDLOCK, READPAST, ROWLOCK` (it skips what a worker has locked, never waits for it), deletes history and steps in chunks below the lock-escalation threshold, and runs with `DEADLOCK_PRIORITY LOW`, so a worker never loses a deadlock to it. An index on `CompletedAtUtc` keeps it from scanning the table. |
+
+Validation at startup checks `RetentionDays` (at least 1), the expression, time zone, `BatchSize` (1 to 4000) and the
+other options, and that the store implements `ISagaMaintenanceStore` (the SQL Server and in-memory stores do). The
+retention must also be longer than every schedule's `MisfireThreshold`; otherwise a late instance could start a purged
+occurrence again. After a purge, a start with the correlation ID of a purged saga creates a new saga.
+
 ## Configuration
 
 Options are bound from configuration and validated at startup. Each level overrides the one before it: defaults, then
@@ -232,6 +260,10 @@ Options are bound from configuration and validated at startup. Each level overri
     "client-every-5-minutes": {                // SagaScheduleOptions for one schedule; configuration overrides code
       "Cron": "*/5 * * * *", "TimeZone": "UTC", "Enabled": true, "MisfireThreshold": "01:00:00"
     }
+  },
+  "Maintenance": {                             // SagaMaintenanceOptions, with AddMaintenance; configuration overrides code
+    "RetentionDays": 30, "Cron": "0 3 * * *", "TimeZone": "UTC", "Enabled": true, "IncludeFailed": false,
+    "MisfireThreshold": "01:00:00", "BatchSize": 500, "BatchDelay": "00:00:00.100", "LeaseDuration": "00:05:00"
   }
 }
 ```
@@ -247,13 +279,14 @@ Options are bound from configuration and validated at startup. Each level overri
 | Delay curve | `UseBackoffStrategy<T>()` with your `IBackoffStrategy` |
 | Serialization | `ConfigureSerializer(...)` or `UseSerializer<T>()` |
 | Events (publish, alert) | `AddObserver<T>()` with an `ISagaLifecycleObserver` |
-| Storage | `UseSqlServer(...)`, `UseInMemoryStore()`, or `UseStore<T>()` with a class implementing `ISagaRepository` and `ISagaWorkQueue` |
+| Storage | `UseSqlServer(...)`, `UseInMemoryStore()`, or `UseStore<T>()` with a class implementing `ISagaRepository` and `ISagaWorkQueue` (and `ISagaMaintenanceStore`, for `AddMaintenance`) |
 | How SQL Server claims sagas | `UseLockingClaim` in the SQL Server options |
 | Clock | Register a `TimeProvider` |
 
 A new store goes in its own `NativeOrchestrator.Data.{Provider}` project, which references Core only and uses
 whatever data access suits the database: EF Core isn't required. It must pass `SagaStoreContractTests`: derive a test
-class from it, as the in-memory and SQL Server tests do.
+class from it, as the in-memory and SQL Server tests do. A store that supports maintenance also implements
+`ISagaMaintenanceStore` and passes `SagaMaintenanceStoreContractTests`.
 `SagaRecord` and `StepRecord` have private setters, because only the engine changes them. A store that doesn't use EF
 Core rebuilds them from its rows with `SagaRecord.Restore(...)` and `StepRecord.Restore(...)`, and calls
 `saga.IncrementVersion()` after a successful save. `saga.RequestCancellation(nowUtc)` applies the cancellation rules
@@ -266,10 +299,11 @@ The store targets **SQL Server 2025** (or Azure SQL): EF Core runs at compatibil
 because it can be a top-level scalar such as a string operation ID, which `json` rejects. Older SQL Server versions
 aren't supported.
 
-Three tables in the `saga` schema: `Sagas` (one row per saga, with the lease and an `int` version), `SagaSteps` and
-`SagaHistory` (append-only). A unique index on `(SagaType, CorrelationId)` makes starts idempotent, and a filtered
-unique index on `ActiveInstanceKey` (set while a single-instance saga is active or failed) allows one at a time. An index on
-`(Status, NextRunAtUtc)` serves the claim query.
+Four tables in the `saga` schema: `Sagas` (one row per saga, with the lease and an `int` version), `SagaSteps`,
+`SagaHistory` (append-only) and `MaintenanceLeases` (one row per maintenance task). A unique index on
+`(SagaType, CorrelationId)` makes starts idempotent, and a filtered unique index on `ActiveInstanceKey` (set while a
+single-instance saga is active or failed) allows one at a time. An index on `(Status, NextRunAtUtc)` serves the claim
+query, and one on `CompletedAtUtc` the maintenance purge.
 
 ```sh
 dotnet tool restore
@@ -301,9 +335,10 @@ build if a project references Polly directly, or if a Polly version above `MaxAl
 ## Observability
 
 - **Logs:** source-generated (`SagaLog`), with saga ID, type and step.
-- **Traces:** an `ActivitySource` named `SagaOrchestrator`, one span per run.
-- **Metrics:** a `Meter` named `SagaOrchestrator` with `sagaorchestrator.steps`, `sagaorchestrator.step.duration`
-  and `sagaorchestrator.sagas.finished`.
+- **Traces:** an `ActivitySource` named `SagaOrchestrator`, one span per run (`saga.run`) and per maintenance run
+  (`saga.maintenance`).
+- **Metrics:** a `Meter` named `SagaOrchestrator` with `sagaorchestrator.steps`, `sagaorchestrator.step.duration`,
+  `sagaorchestrator.sagas.finished`, `sagaorchestrator.schedule.occurrences` and `sagaorchestrator.maintenance.purged`.
 - **History:** a per-saga timeline, read with `ISagaClient.GetHistoryAsync` or `GET /sagas/{id}/history`.
 
 ## Development
@@ -320,8 +355,8 @@ Package versions are central (`Directory.Packages.props`). Warnings are errors.
 
 - Steps run in sequence; parallel branches and waiting for external events (webhooks) aren't built yet.
 - Polling checks stay in history only as counts; the first wait is recorded, not each check.
-- Finished sagas aren't archived or deleted yet: add a retention job for `Sagas` and `SagaHistory`. Schedules add a
-  saga row per occurrence, including the skipped ones.
+- Without `AddMaintenance`, finished sagas and their history are kept forever. Maintenance deletes them; it doesn't
+  archive them. Schedules add a saga row per occurrence, including the skipped ones.
 - A skipped occurrence can still be started by another instance before its `Skipped` row is stored: if the blocking saga
   finishes in that time, or the instance stops before storing it.
 - When upgrading, instances of the previous version can't read `Skipped` sagas.

@@ -85,4 +85,31 @@ internal static partial class SagaLog
 
   [LoggerMessage(58, LogLevel.Error, "Schedule {ScheduleName} couldn't record the skip of {ScheduledAtUtc:O}; trying again in {Delay}")]
   public static partial void OccurrenceSkipNotRecorded(ILogger logger, Exception exception, string scheduleName, DateTimeOffset scheduledAtUtc, TimeSpan delay);
+
+  [LoggerMessage(60, LogLevel.Information, "Saga maintenance started with {Count} tasks on '{Cron}'")]
+  public static partial void MaintenanceStarted(ILogger logger, int count, string cron);
+
+  [LoggerMessage(61, LogLevel.Information, "Saga maintenance is disabled (SagaOrchestrator:WorkerEnabled is false)")]
+  public static partial void MaintenanceDisabled(ILogger logger);
+
+  [LoggerMessage(62, LogLevel.Information, "Maintenance task {TaskName} completed the {OccurrenceUtc:O} occurrence")]
+  public static partial void MaintenanceCompleted(ILogger logger, string taskName, DateTimeOffset occurrenceUtc);
+
+  [LoggerMessage(63, LogLevel.Debug, "Maintenance task {TaskName} occurrence {OccurrenceUtc:O} is leased by another instance")]
+  public static partial void MaintenanceHeld(ILogger logger, string taskName, DateTimeOffset occurrenceUtc);
+
+  [LoggerMessage(64, LogLevel.Error, "Maintenance task {TaskName} failed on the {OccurrenceUtc:O} occurrence; trying again at the next check")]
+  public static partial void MaintenanceFailed(ILogger logger, Exception exception, string taskName, DateTimeOffset occurrenceUtc);
+
+  [LoggerMessage(65, LogLevel.Warning, "Maintenance task {TaskName} lost its lease on the {OccurrenceUtc:O} occurrence; another instance takes it over")]
+  public static partial void MaintenanceLeaseLost(ILogger logger, string taskName, DateTimeOffset occurrenceUtc);
+
+  [LoggerMessage(66, LogLevel.Warning, "Maintenance task {TaskName} couldn't record the {OccurrenceUtc:O} occurrence as completed; it may run again")]
+  public static partial void MaintenanceNotCompleted(ILogger logger, Exception exception, string taskName, DateTimeOffset occurrenceUtc);
+
+  [LoggerMessage(67, LogLevel.Warning, "Releasing the lease of maintenance task {TaskName} failed; it expires on its own")]
+  public static partial void MaintenanceReleaseFailed(ILogger logger, Exception exception, string taskName);
+
+  [LoggerMessage(68, LogLevel.Information, "Purged {Count} finished sagas that completed before {CutoffUtc:O}")]
+  public static partial void SagasPurged(ILogger logger, int count, DateTimeOffset cutoffUtc);
 }
