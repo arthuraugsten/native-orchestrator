@@ -34,7 +34,8 @@ internal sealed class EntityFrameworkSagaStore : ISagaRepository, ISagaWorkQueue
     if (await FindDuplicateAsync(saga, cancellationToken).ConfigureAwait(false) is { } existing)
       throw existing;
 
-    await using var context = await _contexts.CreateDbContextAsync(cancellationToken).ConfigureAwait(false);
+    var context = await _contexts.CreateDbContextAsync(cancellationToken).ConfigureAwait(false);
+    await using var contextDisposal = context.ConfigureAwait(false);
 
     context.Sagas.Add(saga);
     context.History.Add(created);
@@ -59,7 +60,8 @@ internal sealed class EntityFrameworkSagaStore : ISagaRepository, ISagaWorkQueue
     if (saga.CorrelationId is null && saga.ActiveInstanceKey is null)
       return null;
 
-    await using var context = await _contexts.CreateDbContextAsync(cancellationToken).ConfigureAwait(false);
+    var context = await _contexts.CreateDbContextAsync(cancellationToken).ConfigureAwait(false);
+    await using var contextDisposal = context.ConfigureAwait(false);
 
     if (saga.CorrelationId is not null)
     {
@@ -91,7 +93,8 @@ internal sealed class EntityFrameworkSagaStore : ISagaRepository, ISagaWorkQueue
   /// <inheritdoc />
   public async Task<SagaRecord?> GetAsync(Guid sagaId, CancellationToken cancellationToken)
   {
-    await using var context = await _contexts.CreateDbContextAsync(cancellationToken).ConfigureAwait(false);
+    var context = await _contexts.CreateDbContextAsync(cancellationToken).ConfigureAwait(false);
+    await using var contextDisposal = context.ConfigureAwait(false);
 
     return await context.Sagas
       .AsNoTracking()
@@ -103,7 +106,8 @@ internal sealed class EntityFrameworkSagaStore : ISagaRepository, ISagaWorkQueue
   /// <inheritdoc />
   public async Task<IReadOnlyList<SagaHistoryEntry>> GetHistoryAsync(Guid sagaId, CancellationToken cancellationToken)
   {
-    await using var context = await _contexts.CreateDbContextAsync(cancellationToken).ConfigureAwait(false);
+    var context = await _contexts.CreateDbContextAsync(cancellationToken).ConfigureAwait(false);
+    await using var contextDisposal = context.ConfigureAwait(false);
 
     return await context.History
       .AsNoTracking()
@@ -116,7 +120,8 @@ internal sealed class EntityFrameworkSagaStore : ISagaRepository, ISagaWorkQueue
   /// <inheritdoc />
   public async Task<CancellationRequestResult> RequestCancellationAsync(Guid sagaId, DateTimeOffset nowUtc, CancellationToken cancellationToken)
   {
-    await using var context = await _contexts.CreateDbContextAsync(cancellationToken).ConfigureAwait(false);
+    var context = await _contexts.CreateDbContextAsync(cancellationToken).ConfigureAwait(false);
+    await using var contextDisposal = context.ConfigureAwait(false);
 
     var updated = await context.Sagas
       .Where(s => s.Id == sagaId && Cancellable.Contains(s.Status) && !s.CancellationRequested)
@@ -151,7 +156,8 @@ internal sealed class EntityFrameworkSagaStore : ISagaRepository, ISagaWorkQueue
   {
     ArgumentNullException.ThrowIfNull(request);
 
-    await using var context = await _contexts.CreateDbContextAsync(cancellationToken).ConfigureAwait(false);
+    var context = await _contexts.CreateDbContextAsync(cancellationToken).ConfigureAwait(false);
+    await using var contextDisposal = context.ConfigureAwait(false);
 
     var token = Guid.NewGuid();
     var leased = await _claimStrategy.ClaimAsync(context, request, token, cancellationToken).ConfigureAwait(false);
@@ -180,7 +186,8 @@ internal sealed class EntityFrameworkSagaStore : ISagaRepository, ISagaWorkQueue
   {
     ArgumentNullException.ThrowIfNull(lease);
 
-    await using var context = await _contexts.CreateDbContextAsync(cancellationToken).ConfigureAwait(false);
+    var context = await _contexts.CreateDbContextAsync(cancellationToken).ConfigureAwait(false);
+    await using var contextDisposal = context.ConfigureAwait(false);
 
     var updated = await context.Sagas
       .Where(s => s.Id == lease.SagaId && EF.Property<Guid?>(s, SagaModel.LeaseToken) == lease.Token)
@@ -197,7 +204,8 @@ internal sealed class EntityFrameworkSagaStore : ISagaRepository, ISagaWorkQueue
     ArgumentNullException.ThrowIfNull(saga);
     ArgumentNullException.ThrowIfNull(history);
 
-    await using var context = await _contexts.CreateDbContextAsync(cancellationToken).ConfigureAwait(false);
+    var context = await _contexts.CreateDbContextAsync(cancellationToken).ConfigureAwait(false);
+    await using var contextDisposal = context.ConfigureAwait(false);
 
     var stored = await context.Sagas
       .Include(s => s.Steps)
@@ -249,7 +257,8 @@ internal sealed class EntityFrameworkSagaStore : ISagaRepository, ISagaWorkQueue
   {
     ArgumentNullException.ThrowIfNull(lease);
 
-    await using var context = await _contexts.CreateDbContextAsync(cancellationToken).ConfigureAwait(false);
+    var context = await _contexts.CreateDbContextAsync(cancellationToken).ConfigureAwait(false);
+    await using var contextDisposal = context.ConfigureAwait(false);
 
     await context.Sagas
       .Where(s => s.Id == lease.SagaId && EF.Property<Guid?>(s, SagaModel.LeaseToken) == lease.Token)

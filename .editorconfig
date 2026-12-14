@@ -61,6 +61,14 @@ dotnet_naming_rule.private_fields_underscore_camel_case.symbols = private_fields
 dotnet_naming_rule.private_fields_underscore_camel_case.style = underscore_camel_case
 dotnet_naming_rule.private_fields_underscore_camel_case.severity = warning
 
+# Library code awaits with ConfigureAwait(false) (CA2007): a library can't know whether its host has a
+# SynchronizationContext. The sample app and the tests don't need it.
+[src/**.cs]
+dotnet_diagnostic.CA2007.severity = warning
+
+[src/NativeOrchestrator.SampleApp/**.cs]
+dotnet_diagnostic.CA2007.severity = none
+
 # EF Core migrations are generated code.
 [src/NativeOrchestrator.Data.SqlServer/Migrations/**.cs]
 generated_code = true

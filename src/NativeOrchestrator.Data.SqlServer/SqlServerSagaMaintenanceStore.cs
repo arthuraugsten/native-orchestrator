@@ -34,7 +34,8 @@ internal sealed class SqlServerSagaMaintenanceStore : ISagaMaintenanceStore
   {
     ArgumentNullException.ThrowIfNull(request);
 
-    await using var context = await _contexts.CreateDbContextAsync(cancellationToken).ConfigureAwait(false);
+    var context = await _contexts.CreateDbContextAsync(cancellationToken).ConfigureAwait(false);
+    await using var contextDisposal = context.ConfigureAwait(false);
 
     var token = Guid.NewGuid();
     var lease = new MaintenanceLease(request.TaskName, request.OccurrenceUtc, token, request.Owner);
@@ -74,7 +75,8 @@ internal sealed class SqlServerSagaMaintenanceStore : ISagaMaintenanceStore
     }
     catch (DbUpdateException)
     {
-      await using var retry = await _contexts.CreateDbContextAsync(cancellationToken).ConfigureAwait(false);
+      var retry = await _contexts.CreateDbContextAsync(cancellationToken).ConfigureAwait(false);
+      await using var retryDisposal = retry.ConfigureAwait(false);
 
       return await FindAsync(retry, request, cancellationToken).ConfigureAwait(false) ?? throw new InvalidOperationException(
         $"The lease row of maintenance task '{request.TaskName}' could be neither updated nor created.");
@@ -102,7 +104,8 @@ internal sealed class SqlServerSagaMaintenanceStore : ISagaMaintenanceStore
   {
     ArgumentNullException.ThrowIfNull(lease);
 
-    await using var context = await _contexts.CreateDbContextAsync(cancellationToken).ConfigureAwait(false);
+    var context = await _contexts.CreateDbContextAsync(cancellationToken).ConfigureAwait(false);
+    await using var contextDisposal = context.ConfigureAwait(false);
 
     var updated = await Held(context, lease)
       .ExecuteUpdateAsync(set => set.SetProperty(l => l.ExpiresAtUtc, expiresAtUtc), cancellationToken)
@@ -116,7 +119,8 @@ internal sealed class SqlServerSagaMaintenanceStore : ISagaMaintenanceStore
   {
     ArgumentNullException.ThrowIfNull(lease);
 
-    await using var context = await _contexts.CreateDbContextAsync(cancellationToken).ConfigureAwait(false);
+    var context = await _contexts.CreateDbContextAsync(cancellationToken).ConfigureAwait(false);
+    await using var contextDisposal = context.ConfigureAwait(false);
 
     var updated = await Held(context, lease)
       .ExecuteUpdateAsync(
@@ -137,7 +141,8 @@ internal sealed class SqlServerSagaMaintenanceStore : ISagaMaintenanceStore
   {
     ArgumentNullException.ThrowIfNull(lease);
 
-    await using var context = await _contexts.CreateDbContextAsync(cancellationToken).ConfigureAwait(false);
+    var context = await _contexts.CreateDbContextAsync(cancellationToken).ConfigureAwait(false);
+    await using var contextDisposal = context.ConfigureAwait(false);
 
     await Held(context, lease)
       .ExecuteUpdateAsync(
@@ -161,7 +166,8 @@ internal sealed class SqlServerSagaMaintenanceStore : ISagaMaintenanceStore
     if (request.Statuses.Count == 0)
       return 0;
 
-    await using var context = await _contexts.CreateDbContextAsync(cancellationToken).ConfigureAwait(false);
+    var context = await _contexts.CreateDbContextAsync(cancellationToken).ConfigureAwait(false);
+    await using var contextDisposal = context.ConfigureAwait(false);
 
     var deleted = new SqlParameter("@deleted", SqlDbType.Int) { Direction = ParameterDirection.Output };
 
