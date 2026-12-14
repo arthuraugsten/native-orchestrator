@@ -143,7 +143,7 @@ update [`docs/index.html`](docs/index.html) in the same change (rule 12).
 - Public members of the libraries have XML docs (`GenerateDocumentationFile`).
 - Validate public arguments with `ArgumentNullException.ThrowIfNull` / `ArgumentException.ThrowIfNullOrWhiteSpace`.
 - Logging goes through `[LoggerMessage]` methods (`SagaLog` in Core).
-- Library code uses `ConfigureAwait(false)`.
+- Library code uses `ConfigureAwait(false)` (CA2007, on for `src/` except the sample app). The sample app and tests don't.
 
 ## Rules that keep it correct
 

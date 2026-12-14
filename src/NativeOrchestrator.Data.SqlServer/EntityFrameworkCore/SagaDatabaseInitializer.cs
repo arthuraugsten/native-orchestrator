@@ -20,7 +20,8 @@ internal sealed class SagaDatabaseInitializer : ISagaStoreInitializer
     if (!_options.ApplyMigrationsOnStartup)
       return;
 
-    await using var context = await _contexts.CreateDbContextAsync(cancellationToken).ConfigureAwait(false);
+    var context = await _contexts.CreateDbContextAsync(cancellationToken).ConfigureAwait(false);
+    await using var contextDisposal = context.ConfigureAwait(false);
 
     await context.Database.MigrateAsync(cancellationToken).ConfigureAwait(false);
   }

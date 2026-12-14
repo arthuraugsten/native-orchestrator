@@ -60,7 +60,8 @@ internal sealed class SagaEngine
     }
 
     using var activity = SagaDiagnostics.StartRun(saga);
-    await using var scope = _scopes.CreateAsyncScope();
+    var scope = _scopes.CreateAsyncScope();
+    await using var scopeDisposal = scope.ConfigureAwait(false);
     var run = new SagaRun(saga, runtime, _sagaOptions.Get(saga.SagaType), scope.ServiceProvider, _timeProvider, options.MaxErrorLength, _logger);
     List<SagaHistoryEntry> saved = [];
     var finished = false;
