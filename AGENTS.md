@@ -15,7 +15,7 @@ workflow engine (no Durable Task, MassTransit or Temporal).
 | #   | Requirement                                                                 | How it is met                                                                                                                                                                                                                                                                                                                           |
 | --- | --------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | 1   | Prioritise built-in .NET capabilities                                       | Generic Host, `BackgroundService`, options + validation, DI, `TimeProvider`, System.Text.Json source generation, `IHttpClientFactory`, `[LoggerMessage]`, `Meter`/`ActivitySource`, health checks, EF Core, `Microsoft.Extensions.Http.Resilience`, central package management. Third-party code only in tests (xUnit, Testcontainers). |
-| 2   | Saga storage that doesn't depend on the database; implemented on SQL Server | The engine depends only on `ISagaRepository` + `ISagaWorkQueue`, defined in Core. Each provider is its own project: `NativeOrchestrator.Data.SqlServer` (built on EF Core, with migrations and a locking claim) and `NativeOrchestrator.Data.InMemory` (tests). A provider picks its own data access; EF Core isn't required.           |
+| 2   | Saga storage that doesn't depend on the database; implemented on SQL Server | The engine depends only on `ISagaRepository` + `ISagaWorkQueue`, defined in Core. Each provider is its own project: `NativeOrchestrator.Data.SqlServer` (built on EF Core, with a database script and a locking claim) and `NativeOrchestrator.Data.InMemory` (tests). A provider picks its own data access; EF Core isn't required.           |
 | 3   | Sagas longer than 12 hours                                                  | Nothing waits in memory. Each saga is a database row with a due time (`NextRunAtUtc`); polls, retries and timeouts are stored, so they survive restarts. Tested to 26 hours in-memory and 14 hours on SQL Server, on a fake clock.                                                                                                      |
 | 4   | Polling to see whether an activity has finished                             | `PollingSagaStep<TData, TOperation>` (start once, then check) and `HttpPollingSagaStep<TData>` (HTTP `202` + `Location`, honouring `Retry-After`), with `PollingOptions` backoff and a step timeout.                                                                                                                                    |
 | 5   | SOLID and the options pattern                                               | Small single-purpose classes (claim, run steps, compensate, keep the lease, store). Extension through new classes and interfaces, not edits. Every setting is an options class, bound from configuration and validated at startup.                                                                                                      |
@@ -40,7 +40,8 @@ Each line is a deliberate choice. Change one only on purpose, and update this ta
 | Persistence model     | `SagaRecord`/`StepRecord` live in Core. In SQL Server, leases are EF **shadow properties**, so Core's model has no store details. Enums are stored as strings; data and step state as JSON (data in a native `json` column on SQL Server).                                                                                  | Core stays free of persistence concerns. Rows are readable in SQL. JSON text works on every provider.                                                                                                                                                  |
 | SQL Server version    | Targets SQL Server 2025 / Azure SQL: EF Core `UseCompatibilityLevel(170)`; `DataJson` is a native `json` column; `StateJson` stays `nvarchar(max)`. Local Docker and Testcontainers use `mssql/server:2025-latest`.                                                                                                         | The `json` type stores parsed, compressed documents (faster reads and writes, smaller rows) and lets EF Core use SQL Server 2025 SQL. Step state can be a bare scalar (a string operation ID), which `json` rejects. Older versions are not supported. |
 | Record encapsulation  | `SagaRecord`/`StepRecord` have **private setters**; every state change is an internal method on the record (`Start`, `WaitUntil`, `BeginCompensation`, `Finish`, `step.Succeed`, `step.RecordCheck`…). Public: `Restore(...)` for stores, `IncrementVersion`, `RequestCancellation`.                                        | The rules for a status change live in one place. EF Core fills private setters; `Restore` lets a store without EF Core rebuild records. Options classes keep `set`: the options pattern mutates them.                                                  |
-| Schema                | Fixed `saga` schema; tables `Sagas`, `SagaSteps`, `SagaHistory`; unique `(SagaType, CorrelationId)` (filtered for nulls on SQL Server); index `(Status, NextRunAtUtc)`                                                                                                                                                      | A configurable schema conflicts with generated migrations.                                                                                                                                                                                             |
+| Schema                | Fixed `saga` schema; tables `Sagas`, `SagaSteps`, `SagaHistory`, `MaintenanceLeases`; unique `(SagaType, CorrelationId)` (filtered for nulls on SQL Server); index `(Status, NextRunAtUtc)`                                                                                                                                                      | The script, the mapping and the raw SQL share one fixed schema name. |
+| Database setup        | The database is created separately and set up with `Scripts/saga.sql`, hand-written and safe to run again. The app never creates or changes database objects. `SqlServerSchemaScriptTests` compares the script with the EF Core mapping, and every SQL Server test runs on a database the script created. | The database is managed outside the application, and the app's login needs no DDL rights. The test stops the script and the mapping drifting apart. |
 | Single instance       | Opt-in `SingleInstance` (on for `client`, with `FailedBlocksNewStarts` off). The client sets `SagaRecord.ActiveInstanceKey` = saga type, unique where set. `SagaRun.Finish` clears it, but keeps it on `Failed` while `FailedBlocksNewStarts` (default on). A blocked start gets the holder as `AlreadyRunning`.                                   | The database enforces it across instances and racing starts. A failed saga needs manual action, so by default the next one waits until an operator clears the key.                                                                                     |
 | Scheduling            | Stateless: each instance computes occurrences (own parser in Core) and starts the latest due one with correlation ID `schedule:{name}:{time}`. Missed ones start only within `MisfireThreshold` (1 h); One blocked by `SingleInstance` is skipped and stored as a `Skipped` saga with its correlation ID (`SkippedOccurrenceRecorder`); a failed record is retried, never the start.                                                                          | The correlation index already gives exactly-once starts across instances, so no table or lease, and a `Skipped` row stops a later instance starting a blocked occurrence. A parser in Core keeps runtime code free of third-party packages.                                                                                      |
 | Maintenance           | `AddMaintenance(retentionDays, cron = "0 3 * * *")`: a `SagaMaintenanceService` (hosted, on every instance with the worker) runs internal `ISagaMaintenanceTask`s at each CRON occurrence; the first is `PurgeFinishedSagasTask`. Each task has a lease row (`saga.MaintenanceLeases`) taken with one conditional `UPDATE` that also records the last completed occurrence. The purge deletes finished sagas older than the retention (by `CompletedAtUtc`), never active or leased ones, and `Failed` only with `IncludeFailed` and never while they hold their `ActiveInstanceKey`. SQL Server deletes in batches (`UPDLOCK, READPAST, ROWLOCK`, children in chunks of 4000, `DEADLOCK_PRIORITY LOW`), `BatchSize` at most 4000. The store side is `ISagaMaintenanceStore`, separate from the other store interfaces. | Exactly one instance per occurrence without a distributed lock service, recovery by lease expiry, and no blocking of workers: the purge touches only rows workers don't, skips locked rows, takes locks in the save's order and stays below lock escalation. A separate interface keeps maintenance optional for a store. Retention must exceed every schedule's `MisfireThreshold`, or a purged occurrence could start again. |
@@ -76,7 +77,6 @@ nuget.config                   # nuget.org as the only package source
 Directory.Build.props          # net11.0, nullable, warnings as errors, code style in build, XML docs for libraries
 Directory.Build.targets        # Polly guard
 Directory.Packages.props       # every package version
-.config/dotnet-tools.json      # dotnet-ef
 compose.yaml                   # local SQL Server 2025
 docs/index.html                # interactive docs (rule 12): principles, workflows, diagrams, dependencies, examples
 src/
@@ -89,7 +89,7 @@ src/
     Retries/             IRetryPolicy, DefaultRetryPolicy, IBackoffStrategy, ExponentialBackoffStrategy, RetryOptions
     Leasing/             LeaseKeeper, SagaLease, ClaimedSaga, SagaClaimRequest
     Running/             SagaWorker, SagaEngine, SagaRun, SagaWorkSignal
-    Storage/             ISagaRepository, ISagaWorkQueue, ISagaMaintenanceStore, ISagaStoreInitializer, SagaRecord, StepRecord, history, exceptions
+    Storage/             ISagaRepository, ISagaWorkQueue, ISagaMaintenanceStore, SagaRecord, StepRecord, history, exceptions
     Client/              ISagaClient, SagaClient, SagaStartResult, SagaSnapshot, UnknownSagaTypeException
     Registry/            SagaRegistration, SagaRegistry, SagaRuntime (AddSaga registrations to runnable sagas)
     Scheduling/          CronExpression, SagaScheduler, SagaScheduleOptions, SagaScheduleRegistry, ScheduledOccurrence, SkippedOccurrenceRecorder
@@ -101,7 +101,7 @@ src/
   NativeOrchestrator.Data.InMemory/         # InMemorySagaStore, UseInMemoryStore (tests and local experiments)
   NativeOrchestrator.Data.SqlServer/        # UseSqlServer, options, health check, SqlServerClaimStrategy, SqlServerSagaMaintenanceStore
     EntityFrameworkCore/  SagaDbContext, mapping (Model/), EntityFrameworkSagaStore, claim strategies (internal)
-    Migrations/
+    Scripts/             saga.sql: creates the schema, tables and indexes; the only definition of the database
   NativeOrchestrator.SampleApp/             # example host: ClientSaga + schedule, ApiManagementService (in-memory simulation), observer
 tests/
   Shared/                                   # SagaStoreContractTests, SagaMaintenanceStoreContractTests, SagaTestHost, ScriptedSaga, MaintenanceStoreSpy (linked into the Core and SQL Server test projects)
@@ -118,14 +118,14 @@ Prerequisites: the .NET 11 SDK (`global.json`), and Docker for the SQL Server te
 dotnet build NativeOrchestrator.slnx
 dotnet test --solution NativeOrchestrator.slnx
 dotnet format whitespace NativeOrchestrator.slnx --verify-no-changes
-docker compose up -d && dotnet run --project src/NativeOrchestrator.SampleApp  # http://localhost:5080
-dotnet tool restore && dotnet ef migrations add <Name> --project src/NativeOrchestrator.Data.SqlServer
+docker compose up -d --wait  # then, once, create the database and run Scripts/saga.sql (README, "Run it locally")
+dotnet run --project src/NativeOrchestrator.SampleApp  # http://localhost:5080
 ```
 
 **Before finishing any change:** the build passes (with no warnings, since warnings are errors), `dotnet test` passes
-with the SQL Server tests run, not skipped, and the formatting check is clean. If you changed the model, add a
-migration. If you changed behaviour, update the README. If the change touches anything the interactive docs cover,
-update [`docs/index.html`](docs/index.html) in the same change (rule 12).
+with the SQL Server tests run, not skipped, and the formatting check is clean. If you changed the model,
+update `Scripts/saga.sql` (`SqlServerSchemaScriptTests` compares the two). If you changed behaviour, update the README. If the change touches anything
+the interactive docs cover, update [`docs/index.html`](docs/index.html) in the same change (rule 12).
 
 ## Code style
 
@@ -200,8 +200,9 @@ update [`docs/index.html`](docs/index.html) in the same change (rule 12).
   `AddMaintenance`, also implement `ISagaMaintenanceStore` (`UseStore` registers it) and derive from
   `SagaMaintenanceStoreContractTests`.
 - **Change saga or step state:** add or extend a method on `SagaRecord`/`StepRecord`; never add a public setter.
-- **Change the model:** edit `EntityFrameworkCore/Model/*Configuration.cs`, then add a migration, both in
-  `NativeOrchestrator.Data.SqlServer`.
+- **Change the model:** edit `EntityFrameworkCore/Model/*Configuration.cs`, then make the same change in
+  `Scripts/saga.sql`, both in `NativeOrchestrator.Data.SqlServer`. The script only creates missing objects, so also
+  write an `ALTER` script for databases that already exist.
 - **Test engine behaviour:** use `SagaTestHost` with a `SagaShape` and `Script` (`tests/Shared`). Name tests as
   sentences (`A_failed_compensation_is_retried_then_...`), and cover the success path and the failure and edge cases.
 
@@ -227,7 +228,7 @@ Ordered by what to do first. Items marked **(gap)** are gaps in the current impl
       has the local Docker password only.
 - [ ] **Real external systems:** replace the in-memory `ApiManagementService` with an `IApiManagementService` that
       calls the gateway (a typed `HttpClient` with `AddStandardResilienceHandler()`, the gateway URL and key from configuration and secrets).
-- [ ] **Migrations in the deployment** (`dotnet ef migrations bundle` or an idempotent script); keep `ApplyMigrationsOnStartup` off.
+- [ ] **Database in the deployment:** create it and run `Scripts/saga.sql` before the app starts.
 - [ ] **OpenTelemetry:** export the `SagaOrchestrator` activity source and meter, plus ASP.NET Core, HttpClient and EF Core.
 - [ ] **Liveness and readiness** health checks (database readiness separate from process liveness).
 - [ ] **Operations endpoints:** list and filter sagas (`GET /sagas?status=Failed&type=...`, paged); retry a failed
@@ -255,8 +256,8 @@ Ordered by what to do first. Items marked **(gap)** are gaps in the current impl
 
 ### 4. Store
 
-- [ ] A second provider, `NativeOrchestrator.Data.PostgreSql`, to prove the abstraction: its own data access, schema
-      migrations and a locking claim (`FOR UPDATE SKIP LOCKED`).
+- [ ] A second provider, `NativeOrchestrator.Data.PostgreSql`, to prove the abstraction: its own data access, database
+      script and a locking claim (`FOR UPDATE SKIP LOCKED`).
 - [ ] Review `DateTimeOffset` handling on providers without native support (SQLite orders it as text).
 - [ ] Index and partitioning review once real volumes are known; consider compressing large `DataJson`.
 

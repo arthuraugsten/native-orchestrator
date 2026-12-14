@@ -10,8 +10,8 @@ using Testcontainers.MsSql;
 namespace NativeOrchestrator.Tests;
 
 /// <summary>
-/// One SQL Server container for the test run, started with Testcontainers. Each test gets its own database with the
-/// migrations applied. If Docker isn't available, the tests are skipped with the reason.
+/// One SQL Server container for the test run, started with Testcontainers. Each test gets its own database,
+/// set up with <c>Scripts/saga.sql</c>. If Docker isn't available, the tests are skipped with the reason.
 /// </summary>
 public sealed class SqlServerFixture : IAsyncLifetime
 {
@@ -33,18 +33,29 @@ public sealed class SqlServerFixture : IAsyncLifetime
     }
   }
 
-  /// <summary>Creates an empty database with the migrations applied, and returns its connection string.</summary>
+  /// <summary>Creates a database, sets it up with <c>Scripts/saga.sql</c>, and returns its connection string.</summary>
   public async Task<string> CreateDatabaseAsync()
   {
-    Assert.SkipWhen(_skipReason is not null, _skipReason ?? "");
-    var connectionString = new SqlConnectionStringBuilder(_container!.GetConnectionString())
-    {
-      InitialCatalog = $"saga_{Guid.NewGuid():N}",
-    }.ConnectionString;
-
-    await using var context = CreateContext(connectionString);
-    await context.Database.MigrateAsync(TestContext.Current.CancellationToken);
+    var connectionString = await CreateEmptyDatabaseAsync();
+    await RunSchemaScriptAsync(connectionString);
     return connectionString;
+  }
+
+  /// <summary>Creates a database with no objects, and returns its connection string.</summary>
+  public async Task<string> CreateEmptyDatabaseAsync()
+  {
+    Assert.SkipWhen(_skipReason is not null, _skipReason ?? "");
+    var server = _container!.GetConnectionString();
+    var database = $"saga_{Guid.NewGuid():N}";
+    await ExecuteAsync(server, $"CREATE DATABASE [{database}]");
+    return new SqlConnectionStringBuilder(server) { InitialCatalog = database }.ConnectionString;
+  }
+
+  /// <summary>Runs <c>Scripts/saga.sql</c> in a database.</summary>
+  public static async Task RunSchemaScriptAsync(string connectionString)
+  {
+    var script = await File.ReadAllTextAsync(Path.Combine(AppContext.BaseDirectory, "saga.sql"), TestContext.Current.CancellationToken);
+    await ExecuteAsync(connectionString, script);
   }
 
   internal static SagaDbContext CreateContext(string connectionString)
@@ -52,6 +63,14 @@ public sealed class SqlServerFixture : IAsyncLifetime
     var builder = new DbContextOptionsBuilder<SagaDbContext>();
     SagaSqlServerDbContextOptions.Configure(builder, new SqlServerSagaStoreOptions { ConnectionString = connectionString });
     return new SagaDbContext(builder.Options);
+  }
+
+  private static async Task ExecuteAsync(string connectionString, string sql)
+  {
+    await using var connection = new SqlConnection(connectionString);
+    await connection.OpenAsync(TestContext.Current.CancellationToken);
+    await using var command = new SqlCommand(sql, connection);
+    await command.ExecuteNonQueryAsync(TestContext.Current.CancellationToken);
   }
 
   public async ValueTask DisposeAsync()

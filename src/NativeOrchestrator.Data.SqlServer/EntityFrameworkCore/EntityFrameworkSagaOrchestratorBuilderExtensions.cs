@@ -11,13 +11,11 @@ namespace NativeOrchestrator.Data.SqlServer;
 internal static class EntityFrameworkSagaOrchestratorBuilderExtensions
 {
   /// <summary>
-  /// Stores sagas with EF Core. <paramref name="configureDbContext"/> picks the database provider and must set the
-  /// migrations assembly.
+  /// Stores sagas with EF Core. <paramref name="configureDbContext"/> picks the database provider.
   /// </summary>
   public static SagaOrchestratorBuilder UseEntityFrameworkCore(
     this SagaOrchestratorBuilder builder,
-    Action<IServiceProvider, DbContextOptionsBuilder> configureDbContext,
-    Action<EntityFrameworkSagaStoreOptions>? configure = null)
+    Action<IServiceProvider, DbContextOptionsBuilder> configureDbContext)
   {
     ArgumentNullException.ThrowIfNull(builder);
     ArgumentNullException.ThrowIfNull(configureDbContext);
@@ -25,13 +23,7 @@ internal static class EntityFrameworkSagaOrchestratorBuilderExtensions
     var services = builder.Services;
 
     services.AddDbContextFactory<SagaDbContext>(configureDbContext);
-    services.AddOptions<EntityFrameworkSagaStoreOptions>();
-
-    if (configure is not null)
-      services.Configure(configure);
-
     services.TryAddSingleton<ISagaClaimStrategy, DefaultClaimStrategy>();
-    services.TryAddEnumerable(ServiceDescriptor.Singleton<ISagaStoreInitializer, SagaDatabaseInitializer>());
 
     return builder.UseStore<EntityFrameworkSagaStore>();
   }

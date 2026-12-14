@@ -23,6 +23,10 @@
   </ItemGroup>
 
   <ItemGroup>
+    <None Include="..\..\src\NativeOrchestrator.Data.SqlServer\Scripts\saga.sql" Link="saga.sql" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+  <ItemGroup>
     <Using Include="Xunit" />
     <Using Include="NativeOrchestrator.Data.InMemory" />
   </ItemGroup>

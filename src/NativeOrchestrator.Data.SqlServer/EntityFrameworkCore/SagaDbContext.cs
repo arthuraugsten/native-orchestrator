@@ -4,8 +4,8 @@ namespace NativeOrchestrator.Data.SqlServer;
 
 /// <summary>
 /// The saga store's database context: sagas, their steps and their history, and maintenance leases, in the <c>saga</c>
-/// schema. The mapping has nothing specific to SQL Server; <see cref="SagaSqlServerDbContextOptions"/> supplies the
-/// provider and the migrations.
+/// schema. <see cref="SagaSqlServerDbContextOptions"/> supplies the provider. <c>Scripts/saga.sql</c> creates the
+/// database objects and must match this mapping.
 /// </summary>
 internal sealed class SagaDbContext : DbContext
 {

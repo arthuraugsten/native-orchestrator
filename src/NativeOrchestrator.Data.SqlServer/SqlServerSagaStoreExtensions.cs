@@ -62,8 +62,6 @@ public static class SqlServerSagaStoreExtensions
     services.AddOptions<SqlServerSagaStoreOptions>().ValidateOnStart();
     services.TryAddEnumerable(ServiceDescriptor.Singleton<IValidateOptions<SqlServerSagaStoreOptions>, SqlServerSagaStoreOptionsValidator>());
 
-    services.AddOptions<EntityFrameworkSagaStoreOptions>()
-    .Configure<IOptions<SqlServerSagaStoreOptions>>((store, sql) => store.ApplyMigrationsOnStartup = sql.Value.ApplyMigrationsOnStartup);
     services.TryAddSingleton<ISagaClaimStrategy>(provider =>
       provider.GetRequiredService<IOptions<SqlServerSagaStoreOptions>>().Value.UseLockingClaim
         ? new SqlServerClaimStrategy()
