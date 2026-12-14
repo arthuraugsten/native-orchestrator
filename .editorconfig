@@ -68,7 +68,3 @@ dotnet_diagnostic.CA2007.severity = warning
 
 [src/NativeOrchestrator.SampleApp/**.cs]
 dotnet_diagnostic.CA2007.severity = none
-
-# EF Core migrations are generated code.
-[src/NativeOrchestrator.Data.SqlServer/Migrations/**.cs]
-generated_code = true

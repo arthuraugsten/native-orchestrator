@@ -19,10 +19,26 @@
       "problemMatcher": []
     },
     {
+      "label": "database: create",
+      "detail": "Creates the local database if it does not exist.",
+      "type": "process",
+      "command": "docker",
+      "args": ["compose", "-f", "${workspaceFolder}/compose.yaml", "exec", "-T", "sqlserver", "/opt/mssql-tools18/bin/sqlcmd", "-S", "localhost", "-U", "sa", "-P", "NativeOrchestrator!2026", "-C", "-b", "-Q", "IF DB_ID(N'NativeOrchestrator') IS NULL CREATE DATABASE [NativeOrchestrator];"],
+      "problemMatcher": []
+    },
+    {
+      "label": "database: set up",
+      "detail": "Runs Scripts/saga.sql in the local database (creates only what is missing).",
+      "type": "process",
+      "command": "docker",
+      "args": ["compose", "-f", "${workspaceFolder}/compose.yaml", "exec", "-T", "sqlserver", "/opt/mssql-tools18/bin/sqlcmd", "-S", "localhost", "-U", "sa", "-P", "NativeOrchestrator!2026", "-C", "-b", "-d", "NativeOrchestrator", "-i", "/scripts/saga.sql"],
+      "problemMatcher": []
+    },
+    {
       "label": "prepare app",
-      "detail": "Starts SQL Server, then builds.",
+      "detail": "Starts SQL Server, sets up the database, then builds.",
       "dependsOrder": "sequence",
-      "dependsOn": ["sql-server: up", "build"],
+      "dependsOn": ["sql-server: up", "database: create", "database: set up", "build"],
       "problemMatcher": []
     }
   ]

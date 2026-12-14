@@ -5,7 +5,7 @@ using NativeOrchestrator.Data.SqlServer;
 
 namespace NativeOrchestrator.Tests;
 
-/// <summary>The engine, the claim queries and the schema against a real SQL Server.</summary>
+/// <summary>The engine and the claim queries against a real SQL Server.</summary>
 public sealed class SqlServerIntegrationTests
 {
   private readonly SqlServerFixture _fixture;
@@ -150,26 +150,5 @@ public sealed class SqlServerIntegrationTests
     await using var context = SqlServerFixture.CreateContext(connectionString);
     var correlationIds = await context.Sagas.AsNoTracking().Select(s => s.CorrelationId).ToListAsync(TestContext.Current.CancellationToken);
     Assert.Equal(["schedule:hourly:20260101T010000Z"], correlationIds);
-  }
-
-  [Fact]
-  public async Task The_database_initializer_applies_migrations_when_asked_to()
-  {
-    var connectionString = (await _fixture.CreateDatabaseAsync()).Replace("saga_", "fresh_", StringComparison.Ordinal);
-    var services = new ServiceCollection();
-    services.AddLogging();
-    services.AddSagaOrchestrator().UseSqlServer(o =>
-    {
-      o.ConnectionString = connectionString;
-      o.ApplyMigrationsOnStartup = true;
-    });
-    await using var provider = services.BuildServiceProvider();
-
-    foreach (var initializer in provider.GetServices<ISagaStoreInitializer>())
-      await initializer.InitializeAsync(TestContext.Current.CancellationToken);
-
-    await using var context = SqlServerFixture.CreateContext(connectionString);
-    Assert.Empty(await context.Database.GetPendingMigrationsAsync(TestContext.Current.CancellationToken));
-    Assert.IsType<SqlServerClaimStrategy>(provider.GetRequiredService<ISagaClaimStrategy>());
   }
 }

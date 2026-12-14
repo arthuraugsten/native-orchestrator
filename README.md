@@ -19,7 +19,7 @@ change is saved to a database, so a saga can run for days and survive restarts a
 | --- | --- | --- |
 | `src/NativeOrchestrator.Core` | class library | Base classes (`Saga<TData>`, `SagaStep<TData>`, `PollingSagaStep<TData, TOperation>`, `HttpSagaStep<TData>`, `HttpPollingSagaStep<TData>`), the engine, the worker, `ISagaClient`, options, retry and backoff policies, scheduling, maintenance, and the store contracts (`ISagaRepository`, `ISagaWorkQueue`, `ISagaMaintenanceStore`, `SagaRecord`). No database code. |
 | `src/NativeOrchestrator.Api` | class library | The HTTP API: `AddApi()` and `MapSagaEndpoints()`, which start, read and cancel sagas. |
-| `src/NativeOrchestrator.Data.SqlServer` | class library | The SQL Server store: `UseSqlServer(...)`, its health check, the migrations and a locking claim query. Built on EF Core, which stays internal. |
+| `src/NativeOrchestrator.Data.SqlServer` | class library | The SQL Server store: `UseSqlServer(...)`, its health check, the database script and a locking claim query. Built on EF Core, which stays internal. |
 | `src/NativeOrchestrator.Data.InMemory` | class library | `UseInMemoryStore()`: a store in memory, for tests and local experiments. |
 | `src/NativeOrchestrator.SampleApp` | ASP.NET Core app | The orchestrator service, an example host of the libraries: HTTP API, worker, the scheduled `client` saga and `IApiManagementService`, simulated in memory. |
 | `tests/NativeOrchestrator.Core.Tests` | xUnit v3 | Engine, polling, retries, compensation, options and worker, on a fake clock. |
@@ -37,11 +37,16 @@ You need the .NET 11 SDK (see the repository's `global.json`) and Docker.
 
 ```sh
 cd NativeOrchestrator
-docker compose up -d                      # SQL Server 2025 on localhost:1433
+docker compose up -d --wait               # SQL Server 2025 on localhost:1433
+
+# Once: create the database, then its objects
+docker compose exec -T sqlserver /opt/mssql-tools18/bin/sqlcmd -S localhost -U sa -P 'NativeOrchestrator!2026' -C -b -Q "CREATE DATABASE NativeOrchestrator"
+docker compose exec -T sqlserver /opt/mssql-tools18/bin/sqlcmd -S localhost -U sa -P 'NativeOrchestrator!2026' -C -b -d NativeOrchestrator -i /scripts/saga.sql
+
 dotnet run --project src/NativeOrchestrator.SampleApp
 ```
 
-In Development the app applies the migrations on startup and listens on `http://localhost:5080`. Send the requests in
+In VS Code, F5 does all of this. The app listens on `http://localhost:5080`. Send the requests in
 [`NativeOrchestrator.SampleApp.http`](src/NativeOrchestrator.SampleApp/NativeOrchestrator.SampleApp.http) (VS Code REST Client or Visual
 Studio): one per scenario, each with its status request. The `client` saga also starts by itself every 5 minutes. Its two
 operations go to `ApiManagementService`, which keeps them in memory and finishes each after a random delay of up to 20
@@ -243,7 +248,7 @@ Options are bound from configuration and validated at startup. Each level overri
 "SagaOrchestrator": {
   "WorkerEnabled": true, "MaxConcurrency": 16, "ScanInterval": "00:00:05",
   "LeaseDuration": "00:05:00", "LeaseRenewalInterval": "00:01:00",
-  "SqlServer": { "CommandTimeout": "00:00:30", "MaxRetryCount": 6, "UseLockingClaim": true, "ApplyMigrationsOnStartup": false },
+  "SqlServer": { "CommandTimeout": "00:00:30", "MaxRetryCount": 6, "UseLockingClaim": true },
   "SagaDefaults": {                            // SagaOptions for every saga
     "MaxDuration": "7.00:00:00", "StepTimeout": "1.00:00:00", "ExecutionTimeout": "00:02:00",
     "Retry":   { "MaxAttempts": 8, "InitialDelay": "00:00:10", "MaxDelay": "00:15:00", "Multiplier": 2, "UseJitter": true },
@@ -305,14 +310,18 @@ Four tables in the `saga` schema: `Sagas` (one row per saga, with the lease and 
 single-instance saga is active or failed) allows one at a time. An index on `(Status, NextRunAtUtc)` serves the claim
 query, and one on `CompletedAtUtc` the maintenance purge.
 
+The library never creates or changes the database. Create it separately, then run
+[`Scripts/saga.sql`](src/NativeOrchestrator.Data.SqlServer/Scripts/saga.sql) in it before starting the app:
+
 ```sh
-dotnet tool restore
-dotnet ef migrations add <Name> --project src/NativeOrchestrator.Data.SqlServer   # after changing the model
-dotnet ef migrations script --idempotent --project src/NativeOrchestrator.Data.SqlServer -o saga.sql   # for deployment
+sqlcmd -S <server> -d <database> -b -i src/NativeOrchestrator.Data.SqlServer/Scripts/saga.sql
 ```
 
-`ApplyMigrationsOnStartup` is for development. In production, apply the script or a `dotnet ef migrations bundle` in
-the deployment. `AddHealthChecks().AddSqlServerSagaStore()` checks that the database can be reached. By default the
+The script creates the schema, tables and indexes in one transaction. It creates only what is missing and never alters
+an existing object, so it is safe to run again, but a later change to an existing table needs its own `ALTER` script.
+The app's login only needs to read and write: `GRANT SELECT, INSERT, UPDATE, DELETE ON SCHEMA::saga TO <user>`.
+
+`AddHealthChecks().AddSqlServerSagaStore()` checks that the database can be reached. By default the
 store claims with `UPDLOCK, READPAST`, so instances never claim the same saga.
 `UseLockingClaim: false` uses the provider-neutral `ExecuteUpdate` claim. Under contention, that claim can hand a saga
 to two instances; the lease token on save rejects the second.

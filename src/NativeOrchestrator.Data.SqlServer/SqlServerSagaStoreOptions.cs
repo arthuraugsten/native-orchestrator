@@ -24,7 +24,4 @@ public sealed class SqlServerSagaStoreOptions
   /// <see langword="false"/> to use the provider-neutral claim.
   /// </summary>
   public bool UseLockingClaim { get; set; } = true;
-
-  /// <summary>Whether the worker applies pending migrations before it starts. Use it in development only.</summary>
-  public bool ApplyMigrationsOnStartup { get; set; }
 }

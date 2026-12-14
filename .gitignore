@@ -14,7 +14,3 @@ TestResults/
 # NuGet packages produced by dotnet pack
 *.nupkg
 *.snupkg
-
-# Migration scripts and bundles generated for a deployment
-*.sql
-efbundle*

@@ -3,8 +3,8 @@ using Microsoft.EntityFrameworkCore;
 namespace NativeOrchestrator.Data.SqlServer;
 
 /// <summary>
-/// Configures <see cref="SagaDbContext"/> for SQL Server 2025: the provider and compatibility level, these migrations,
-/// timeouts and retries.
+/// Configures <see cref="SagaDbContext"/> for SQL Server 2025: the provider and compatibility level, timeouts and
+/// retries.
 /// </summary>
 internal static class SagaSqlServerDbContextOptions
 {
@@ -19,8 +19,6 @@ internal static class SagaSqlServerDbContextOptions
     return builder.UseSqlServer(options.ConnectionString, sql =>
     {
       sql.UseCompatibilityLevel(SagaModel.CompatibilityLevel);
-      sql.MigrationsAssembly(typeof(SagaSqlServerDbContextOptions).Assembly.GetName().Name);
-      sql.MigrationsHistoryTable(SagaModel.MigrationsHistoryTable, SagaModel.Schema);
       sql.CommandTimeout((int)Math.Ceiling(options.CommandTimeout.TotalSeconds));
 
       if (options.MaxRetryCount > 0)

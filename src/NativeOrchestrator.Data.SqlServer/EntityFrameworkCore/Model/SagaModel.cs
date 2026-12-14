@@ -11,7 +11,6 @@ internal static class SagaModel
   public const string StepsTable = "SagaSteps";
   public const string HistoryTable = "SagaHistory";
   public const string MaintenanceLeasesTable = "MaintenanceLeases";
-  public const string MigrationsHistoryTable = "__EFMigrationsHistory";
 
   // Shadow properties: kept by the store, not part of SagaRecord.
   public const string LeaseOwner = "LeaseOwner";

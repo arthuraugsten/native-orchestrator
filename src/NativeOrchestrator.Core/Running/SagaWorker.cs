@@ -12,7 +12,6 @@ internal sealed class SagaWorker : BackgroundService
 {
   private readonly ISagaWorkQueue _queue;
   private readonly SagaEngine _engine;
-  private readonly ISagaStoreInitializer[] _initializers;
   private readonly SagaWorkSignal _signal;
   private readonly SagaOrchestratorOptions _options;
   private readonly TimeProvider _timeProvider;
@@ -24,7 +23,6 @@ internal sealed class SagaWorker : BackgroundService
     SagaRegistry registry,
     ISagaWorkQueue queue,
     SagaEngine engine,
-    IEnumerable<ISagaStoreInitializer> initializers,
     SagaWorkSignal signal,
     IOptions<SagaOrchestratorOptions> options,
     TimeProvider timeProvider,
@@ -34,7 +32,6 @@ internal sealed class SagaWorker : BackgroundService
     ArgumentNullException.ThrowIfNull(registry);
     _queue = queue;
     _engine = engine;
-    _initializers = [.. initializers];
     _signal = signal;
     _options = options.Value;
     _timeProvider = timeProvider;
@@ -48,9 +45,6 @@ internal sealed class SagaWorker : BackgroundService
       SagaLog.WorkerDisabled(_logger);
       return;
     }
-
-    foreach (var initializer in _initializers)
-      await initializer.InitializeAsync(stoppingToken).ConfigureAwait(false);
 
     SagaLog.WorkerStarted(_logger, _options.InstanceName, _options.MaxConcurrency);
 

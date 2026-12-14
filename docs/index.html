@@ -472,7 +472,7 @@ const DOCS = {
   SampleApp --> Core
   SampleApp --> Api
   Api["NativeOrchestrator.Api<br/>AddApi, MapSagaEndpoints"] --> Core
-  SqlServer["NativeOrchestrator.Data.SqlServer<br/>UseSqlServer, EF Core store, locking claim, maintenance store, migrations"] --> Core
+  SqlServer["NativeOrchestrator.Data.SqlServer<br/>UseSqlServer, EF Core store, locking claim, maintenance store, database script"] --> Core
   InMemory["NativeOrchestrator.Data.InMemory<br/>UseInMemoryStore"] --> Core
   Core["NativeOrchestrator.Core<br/>base classes, engine, scheduler, maintenance, client, store contracts"]
   CoreTests["Core.Tests"] -.-> Core
@@ -838,7 +838,7 @@ const DOCS = {
 
   // The dependency tree. deps: constructor dependencies (or what the type uses); impl: implementations of an interface.
   types: [
-    { name: "SagaWorker", asm: "Core", kind: "class", vis: "internal", role: "Hosted service: claims due sagas and runs them", deps: ["SagaRegistry", "ISagaWorkQueue", "SagaEngine", "ISagaStoreInitializer", "SagaWorkSignal", "TimeProvider"], root: true },
+    { name: "SagaWorker", asm: "Core", kind: "class", vis: "internal", role: "Hosted service: claims due sagas and runs them", deps: ["SagaRegistry", "ISagaWorkQueue", "SagaEngine", "SagaWorkSignal", "TimeProvider"], root: true },
     { name: "SagaScheduler", asm: "Core", kind: "class", vis: "internal", role: "Hosted service: starts sagas on CRON schedules", deps: ["SagaScheduleRegistry", "ISagaClient", "SkippedOccurrenceRecorder", "SagaScheduleOptions", "CronExpression", "SagaDiagnostics", "TimeProvider"], root: true },
     { name: "SagaMaintenanceService", asm: "Core", kind: "class", vis: "internal", role: "Hosted service: runs maintenance tasks on a CRON schedule, one instance per occurrence", deps: ["ISagaMaintenanceTask", "ISagaMaintenanceStore", "SagaMaintenanceOptions", "MaintenanceRun", "CronExpression", "TimeProvider"], root: true },
     { name: "SagaEndpoints", asm: "Api", kind: "class", vis: "internal", role: "The handlers MapSagaEndpoints maps: start, read, history, cancel", deps: ["ISagaClient"], root: true },
@@ -866,7 +866,6 @@ const DOCS = {
     { name: "ISagaRepository", asm: "Core", kind: "interface", vis: "public", role: "Store: create, read, history, request cancellation", impl: ["InMemorySagaStore", "EntityFrameworkSagaStore"] },
     { name: "ISagaWorkQueue", asm: "Core", kind: "interface", vis: "public", role: "Store: claim, renew, save (fenced), release", impl: ["InMemorySagaStore", "EntityFrameworkSagaStore"] },
     { name: "ISagaMaintenanceStore", asm: "Core", kind: "interface", vis: "public", role: "Store: maintenance task leases and the purge of finished sagas", impl: ["InMemorySagaStore", "SqlServerSagaMaintenanceStore"] },
-    { name: "ISagaStoreInitializer", asm: "Core", kind: "interface", vis: "public", role: "Prepares the store when the worker starts", impl: ["SagaDatabaseInitializer"] },
     { name: "IRetryPolicy", asm: "Core", kind: "interface", vis: "public", role: "Decides whether a failed attempt is retried and when", impl: ["DefaultRetryPolicy"] },
     { name: "DefaultRetryPolicy", asm: "Core", kind: "class", vis: "public", role: "Retries up to MaxAttempts with the backoff strategy", deps: ["IBackoffStrategy"] },
     { name: "IBackoffStrategy", asm: "Core", kind: "interface", vis: "public", role: "The delay for an attempt or check", impl: ["ExponentialBackoffStrategy"] },
@@ -891,7 +890,6 @@ const DOCS = {
     { name: "DefaultClaimStrategy", asm: "Data.SqlServer", kind: "class", vis: "internal", role: "Provider-neutral ExecuteUpdate claim", deps: ["SagaDbContext"] },
     { name: "SqlServerClaimStrategy", asm: "Data.SqlServer", kind: "class", vis: "internal", role: "UPDLOCK, READPAST, ROWLOCK claim", deps: ["SagaDbContext"] },
     { name: "SqlServerSagaMaintenanceStore", asm: "Data.SqlServer", kind: "class", vis: "internal", role: "Lease rows in MaintenanceLeases; batched purge with UPDLOCK, READPAST", deps: ["SagaDbContext"] },
-    { name: "SagaDatabaseInitializer", asm: "Data.SqlServer", kind: "class", vis: "internal", role: "Applies migrations when ApplyMigrationsOnStartup is on", deps: ["SagaDbContext"] },
     { name: "LoggingSagaObserver", asm: "SampleApp", kind: "class", vis: "public", role: "Example observer in the app", deps: [] },
     { name: "ClientSaga", asm: "SampleApp", kind: "class", vis: "public", role: "The app's saga: provision, then synchronize; single-instance, every 5 minutes", deps: ["ProvisionClientStep", "SynchronizeClientStep"] },
     { name: "ProvisionClientStep", asm: "SampleApp", kind: "class", vis: "public", role: "PollingSagaStep; compensates with RevertAsync", deps: ["IApiManagementService"] },
@@ -1331,7 +1329,8 @@ internal sealed partial class AppJsonContext : JsonSerializerContext;` },
       title: "Stores",
       summary: "SQL Server 2025 out of the box, the in-memory store for tests, or your own provider: one NativeOrchestrator.Data.* project each.",
       points: [
-        "UseSqlServer (NativeOrchestrator.Data.SqlServer) adds the store, migrations and the locking claim (UPDLOCK, READPAST). It targets SQL Server 2025 (EF Core compatibility level 170) and stores saga data in a native json column (step state stays nvarchar(max), since it can be a bare JSON scalar). It uses EF Core internally; AddHealthChecks().AddSqlServerSagaStore() checks the database.",
+        "UseSqlServer (NativeOrchestrator.Data.SqlServer) adds the store and the locking claim (UPDLOCK, READPAST). It targets SQL Server 2025 (EF Core compatibility level 170) and stores saga data in a native json column (step state stays nvarchar(max), since it can be a bare JSON scalar). It uses EF Core internally; AddHealthChecks().AddSqlServerSagaStore() checks the database.",
+        "The library never creates or changes the database. Create it separately and run Scripts/saga.sql in it before starting the app. The script creates only what is missing, so it is safe to run again; changing an existing table needs its own ALTER script.",
         "UseInMemoryStore (NativeOrchestrator.Data.InMemory) keeps sagas in memory, for tests and local experiments.",
         "A custom store is its own NativeOrchestrator.Data.{Provider} project that references Core only. It implements ISagaRepository and ISagaWorkQueue with any data access (EF Core isn't required) and must pass SagaStoreContractTests. To support AddMaintenance, it also implements ISagaMaintenanceStore and passes SagaMaintenanceStoreContractTests.",
         "SagaRecord and StepRecord have private setters, since only the engine changes them. A store that doesn't use EF Core rebuilds them with SagaRecord.Restore and StepRecord.Restore, calls IncrementVersion after a save, and can use RequestCancellation for the cancellation rules.",
@@ -1342,9 +1341,8 @@ internal sealed partial class AppJsonContext : JsonSerializerContext;` },
         { label: "Tests", lang: "cs", code: `services.AddSagaOrchestrator()
   .AddSaga<OrderSaga, OrderData>("orders")
   .UseInMemoryStore();` },
-        { label: "Migrations", lang: "sh", code: `dotnet tool restore
-dotnet ef migrations add <Name> --project src/NativeOrchestrator.Data.SqlServer
-dotnet ef migrations script --idempotent --project src/NativeOrchestrator.Data.SqlServer -o saga.sql` },
+        { label: "Set up the database", lang: "sh", code: `# The database must exist. Creates only what is missing.
+sqlcmd -S <server> -d <database> -b -i src/NativeOrchestrator.Data.SqlServer/Scripts/saga.sql` },
       ],
     },
     {
@@ -1406,7 +1404,7 @@ public async Task A_failed_step_compensates_the_succeeded_ones()
     ["Schedules:{name}", "Cron, TimeZone, Enabled, MisfireThreshold", "code, UTC, true, 1 h", "Read at every wake-up, so changes apply without a restart."],
     ["SagaOrchestrator:Maintenance", "RetentionDays, Cron, TimeZone, Enabled, IncludeFailed", "code, 0 3 * * *, UTC, true, false", "With AddMaintenance: what the purge deletes and when; configuration overrides code."],
     ["SagaOrchestrator:Maintenance", "MisfireThreshold, BatchSize, BatchDelay, LeaseDuration", "1 h, 500, 100 ms, 5 min", "How late an occurrence still runs, batch size (at most 4000) and pause, and the lease on the occurrence."],
-    ["SagaOrchestrator:SqlServer", "CommandTimeout, MaxRetryCount, UseLockingClaim, ApplyMigrationsOnStartup", "30 s, 6, true, false", "SQL Server store options."],
+    ["SagaOrchestrator:SqlServer", "CommandTimeout, MaxRetryCount, UseLockingClaim", "30 s, 6, true", "SQL Server store options."],
   ],
 };
 
