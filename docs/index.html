@@ -480,7 +480,8 @@ const DOCS = {
   SqlTests["Data.SqlServer.Tests<br/>Testcontainers"] -.-> SqlServer
   SqlTests -.-> InMemory
   ApiTests["Api.Tests<br/>TestServer"] -.-> Api
-  ApiTests -.-> InMemory`,
+  ApiTests -.-> InMemory
+  AppTests["SampleApp.Tests<br/>WebApplicationFactory, Testcontainers"] -.-> SampleApp`,
 
     hierarchy: `classDiagram
   direction TB
@@ -1393,7 +1394,8 @@ sqlcmd -S <server> -d <database> -b -i src/NativeOrchestrator.Data.SqlServer/Scr
       points: [
         "Describe steps with a SagaShape and their behaviour with a Script.",
         "RunUntilFinishedAsync, RunUntilWaitingAsync, RunDueAsync and RunSchedulesAsync drive the engine and scheduler.",
-        "SQL Server tests use Testcontainers and are skipped with a reason without Docker.",
+        "SQL Server tests use Testcontainers and are skipped with a reason without Docker. App tests run the real Program with WebApplicationFactory, the worker and SQL Server.",
+        "Run scripts/test-in-container.sh before finishing a change: build, every test and the format check in the .NET SDK container, independent of host policies such as Smart App Control.",
       ],
       code: [
         { label: "A test", lang: "cs", code: `[Fact]

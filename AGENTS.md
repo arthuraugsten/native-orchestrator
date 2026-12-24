@@ -66,7 +66,7 @@ Each line is a deliberate choice. Change one only on purpose, and update this ta
 | Serialization         | System.Text.Json, web defaults, source-generated contexts first (`ConfigureSerializer`), reflection as fallback.                                                                                                                                                                                                            | Fast and trimming-friendly.                                                                                                                                                                                                                            |
 | Namespaces            | Flat per project: `NativeOrchestrator` (Core public API, and every provider's and the API's `Use…`/`Add…`/`Map…` extensions), `NativeOrchestrator.Api` (API bodies), `NativeOrchestrator.Data.SqlServer`, `NativeOrchestrator.Data.InMemory`; DI extensions in `Microsoft.Extensions.DependencyInjection` / `NativeOrchestrator`. Core folders group by scope (Sagas, Steps, Leasing…). | One `using` for consumers.                                                                                                                                                                                                                             |
 | Saga hooks visibility | `Configure`, `Validate`, `OnCompletedAsync`, `OnFailedAsync` are `protected`; the runtime calls them through `internal Invoke*` wrappers.                                                                                                                                                                                   | `protected internal` breaks overrides in assemblies that see internals (the tests).                                                                                                                                                                    |
-| Tests                 | xUnit v3 on Microsoft.Testing.Platform. Engine tests on `FakeTimeProvider` with no worker (`SagaTestHost` jumps the clock). Store contract tests shared by every store. SQL Server through **Testcontainers**, skipped with a reason when Docker isn't available.                                                           | Fast, deterministic tests for multi-day sagas, and the real database for the store.                                                                                                                                                                    |
+| Tests                 | xUnit v3 on Microsoft.Testing.Platform. Engine tests on `FakeTimeProvider` with no worker (`SagaTestHost` jumps the clock). Store contract tests shared by every store. SQL Server through **Testcontainers**, skipped with a reason when Docker isn't available. App tests run the real `Program` with `WebApplicationFactory`, the worker and SQL Server, in real time with short delays. The required run is in the .NET SDK container (`scripts/test-in-container.sh`). | Fast, deterministic tests for multi-day sagas, the real database for the store, and one end-to-end check of the host. The container makes the result independent of the host: Windows Smart App Control blocked freshly built DLLs on the host, so tests couldn't run there. |
 
 ## Layout
 
@@ -78,6 +78,7 @@ Directory.Build.props          # net11.0, nullable, warnings as errors, code sty
 Directory.Build.targets        # Polly guard
 Directory.Packages.props       # every package version
 compose.yaml                   # local SQL Server 2025
+scripts/test-in-container.sh   # build, test and format check in the .NET SDK container (the required check)
 docs/index.html                # interactive docs (rule 12): principles, workflows, diagrams, dependencies, examples
 src/
   NativeOrchestrator.Core/                  # no database or ASP.NET Core dependency
@@ -108,6 +109,7 @@ tests/
   NativeOrchestrator.Core.Tests/
   NativeOrchestrator.Api.Tests/             # TestServer + in-memory store
   NativeOrchestrator.Data.SqlServer.Tests/  # Testcontainers
+  NativeOrchestrator.SampleApp.Tests/       # WebApplicationFactory + Testcontainers: the app end to end, startup validation
 ```
 
 ## Commands
@@ -115,6 +117,7 @@ tests/
 Prerequisites: the .NET 11 SDK (`global.json`), and Docker for the SQL Server tests and for running the app.
 
 ```sh
+scripts/test-in-container.sh  # the required check: build, every test and the format check, in the .NET SDK container
 dotnet build NativeOrchestrator.slnx
 dotnet test --solution NativeOrchestrator.slnx
 dotnet format whitespace NativeOrchestrator.slnx --verify-no-changes
@@ -122,8 +125,11 @@ docker compose up -d --wait  # then, once, create the database and run Scripts/s
 dotnet run --project src/NativeOrchestrator.SampleApp  # http://localhost:5080
 ```
 
-**Before finishing any change:** the build passes (with no warnings, since warnings are errors), `dotnet test` passes
-with the SQL Server tests run, not skipped, and the formatting check is clean. If you changed the model,
+**Before finishing any change:** run `scripts/test-in-container.sh` and check that it passes: the build has no
+warnings (warnings are errors), every test passes with the SQL Server and app tests run, not skipped, and the formatting
+check is clean. **Always test in the SDK container**, even when `dotnet test` works on the host: it is the result that
+counts, and it can't be blocked by host policies (Windows Smart App Control has blocked freshly built DLLs, so host runs
+failed for reasons unrelated to the code). Running `dotnet test` on the host is fine while you work. If you changed the model,
 update `Scripts/saga.sql` (`SqlServerSchemaScriptTests` compares the two). If you changed behaviour, update the README. If the change touches anything
 the interactive docs cover, update [`docs/index.html`](docs/index.html) in the same change (rule 12).
 
@@ -212,12 +218,14 @@ Ordered by what to do first. Items marked **(gap)** are gaps in the current impl
 
 ### 1. Test gaps
 
-- [ ] **(gap)** `ExecutionTimeout`: a hanging step is cancelled and retried (needs the fake clock advanced while the step waits).
-- [ ] **(gap)** Lease loss mid-run: `LeaseKeeper` cancels the run and nothing is saved.
-- [ ] **(gap)** An unknown saga type is put off by `UnknownSagaTypeRetryDelay`.
-- [ ] **(gap)** `ISagaLifecycleObserver` receives every saved event once, and a failing observer doesn't affect the saga.
-- [ ] **(gap)** App tests with `Microsoft.AspNetCore.Mvc.Testing` (`WebApplicationFactory`) and a Testcontainers SQL
-      Server: a full run through the simulated `ApiManagementService`, and options validation at startup.
+- [x] `ExecutionTimeout`: a hanging step is cancelled and retried (`SagaEngineTests`).
+- [x] Lease loss mid-run: `LeaseKeeper` cancels the run, nothing is saved, and the new owner keeps its lease (`SagaEngineTests`).
+- [x] An unknown saga type is put off by `UnknownSagaTypeRetryDelay` (`SagaEngineTests`).
+- [x] `ISagaLifecycleObserver` receives every saved event once, and a failing observer doesn't affect the saga
+      (`LifecycleObserverTests`). `Created` isn't published: the client saves it, not the engine.
+- [x] App tests with `WebApplicationFactory` and a Testcontainers SQL Server: full runs through the simulated
+      `ApiManagementService` (completed and compensated), and options validation at startup
+      (`NativeOrchestrator.SampleApp.Tests`).
 - [ ] Chaos test: kill an instance during a step; another instance finishes the saga after the lease expires.
 - [ ] Load test of claim throughput with several workers (for tuning `MaxConcurrency`, `ScanInterval` and indexes).
 

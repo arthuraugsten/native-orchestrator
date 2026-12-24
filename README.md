@@ -26,6 +26,7 @@ change is saved to a database, so a saga can run for days and survive restarts a
 | `tests/NativeOrchestrator.Core.Tests` | xUnit v3 | Engine, polling, retries, compensation, options and worker, on a fake clock. |
 | `tests/NativeOrchestrator.Api.Tests` | xUnit v3 | The endpoints over HTTP, on an in-process test server with the in-memory store. |
 | `tests/NativeOrchestrator.Data.SqlServer.Tests` | xUnit v3 | The store contract and the engine against SQL Server in a Testcontainers container. |
+| `tests/NativeOrchestrator.SampleApp.Tests` | xUnit v3 | The app end to end with `WebApplicationFactory`: API, worker, SQL Server (Testcontainers), and startup validation. |
 
 `tests/Shared` holds the store contract tests and test helpers, compiled into the Core and SQL Server test projects.
 
@@ -365,10 +366,16 @@ build if a project references Polly directly, or if a Polly version above `MaxAl
 ## Development
 
 ```sh
+scripts/test-in-container.sh                          # build, every test and the format check in the .NET SDK container
 dotnet build NativeOrchestrator.slnx
-dotnet test --solution NativeOrchestrator.slnx        # SQL Server tests need Docker; without it they're skipped
+dotnet test --solution NativeOrchestrator.slnx        # SQL Server and app tests need Docker; without it they're skipped
 dotnet format whitespace NativeOrchestrator.slnx --verify-no-changes
 ```
+
+`scripts/test-in-container.sh` is the check that counts before a change is finished (Git Bash, WSL, macOS or Linux; it
+needs Docker). It copies the repository into `mcr.microsoft.com/dotnet/sdk:11.0` without `bin`/`obj` and mounts the
+Docker socket for Testcontainers, so the result doesn't depend on the host. On Windows with Smart App Control, freshly
+built DLLs can be blocked on the host; in the container they aren't.
 
 Package versions are central (`Directory.Packages.props`). Warnings are errors.
 

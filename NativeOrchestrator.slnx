@@ -10,6 +10,7 @@
     <Project Path="tests/NativeOrchestrator.Api.Tests/NativeOrchestrator.Api.Tests.csproj" />
     <Project Path="tests/NativeOrchestrator.Core.Tests/NativeOrchestrator.Core.Tests.csproj" />
     <Project Path="tests/NativeOrchestrator.Data.SqlServer.Tests/NativeOrchestrator.Data.SqlServer.Tests.csproj" />
+    <Project Path="tests/NativeOrchestrator.SampleApp.Tests/NativeOrchestrator.SampleApp.Tests.csproj" />
   </Folder>
   <Folder Name="/Solution Items/">
     <File Path=".editorconfig" />
