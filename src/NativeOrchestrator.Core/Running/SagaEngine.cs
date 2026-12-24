@@ -129,7 +129,7 @@ internal sealed class SagaEngine
 
     while (true)
     {
-      if (saga.Status is SagaStatus.Running or SagaStatus.Waiting)
+      if (saga.IsRunningOrWaiting())
       {
         if (saga.CancellationRequested)
           run.BeginCompensation(SagaFailureKind.Cancelled, null, "Cancellation was requested.");
@@ -145,7 +145,7 @@ internal sealed class SagaEngine
         else if (await _steps.RunCurrentStepAsync(run, runToken).ConfigureAwait(false) == RunOutcome.Wait)
           return;
       }
-      else if (saga.Status == SagaStatus.Compensating)
+      else if (saga.IsCompensating())
       {
         var outcome = await _compensation.CompensateNextAsync(run, runToken).ConfigureAwait(false);
 

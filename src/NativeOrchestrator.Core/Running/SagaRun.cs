@@ -54,6 +54,16 @@ internal sealed class SagaRun
   {
     error = Truncate(error);
 
+    // A run dropped by a cancellation or a lost lease saves nothing, so the current step may have run without a
+    // record. Start one, so the step is compensated as interrupted.
+    if (Saga.IsRunningOrWaiting() && Saga.CurrentStepIndex < Runtime.Steps.Count)
+    {
+      var current = Runtime.Steps[Saga.CurrentStepIndex];
+
+      if (Saga.FindStep(current.Index) is null)
+        Saga.StartStep(current.Index, current.Name, Now);
+    }
+
     Saga.BeginCompensation(kind, stepName, error, Now);
     Record(SagaEventType.CompensationStarted, stepName, $"{kind}: {error}");
 

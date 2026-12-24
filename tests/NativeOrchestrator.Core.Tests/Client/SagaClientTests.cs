@@ -138,7 +138,7 @@ public sealed class SagaClientTests
   }
 
   [Fact]
-  public async Task Cancelling_a_waiting_saga_compensates_its_succeeded_steps()
+  public async Task Cancelling_a_waiting_saga_cancels_the_operation_of_its_polling_step_then_compensates_its_succeeded_steps()
   {
     await using var host = SagaTestHost.Create(new SagaShape().Step("A").PollingStep("B"));
     var id = await host.StartAsync();
@@ -154,14 +154,15 @@ public sealed class SagaClientTests
     Assert.Equal(SagaStatus.Compensated, saga?.Status);
     Assert.Equal(SagaFailureKind.Cancelled, saga?.Failure?.Kind);
     Assert.True(saga?.CancellationRequested);
-    Assert.Equal([StepStatus.Compensated, StepStatus.Failed], saga?.Steps.Select(s => s.Status));
-    Assert.Equal(["A@1", "start:B", "undo:A@1"], host.Script.Journal);
+    Assert.Equal([StepStatus.Compensated, StepStatus.Compensated], saga?.Steps.Select(s => s.Status));
+    Assert.Equal("Cancellation was requested.", saga?.Steps[1].Error);
+    Assert.Equal(["A@1", "start:B", "cancel:B@1", "undo:A@1"], host.Script.Journal);
     Assert.Equal(CancellationRequestResult.NotCancellable, await host.Client.CancelAsync(id, TestContext.Current.CancellationToken));
     Assert.Equal(CancellationRequestResult.NotFound, await host.Client.CancelAsync(Guid.NewGuid(), TestContext.Current.CancellationToken));
   }
 
   [Fact]
-  public async Task A_cancellation_while_a_step_runs_drops_the_run_and_is_handled_on_the_next_run()
+  public async Task A_cancellation_while_a_step_runs_drops_the_run_and_the_next_run_compensates_the_step_as_interrupted()
   {
     await using var host = SagaTestHost.Create(new SagaShape().Step("A").Step("B"));
     var id = await host.StartAsync();
@@ -170,6 +171,13 @@ public sealed class SagaClientTests
       // Another caller cancels while B runs: the run's save is rejected, so B's success isn't stored.
       host.Client.CancelAsync(context.SagaId).GetAwaiter().GetResult();
       return StepResult.Success();
+    };
+    StepStatus[]? storedWhileCompensating = null;
+    host.Script.Interrupt["B"] = context =>
+    {
+      // The saga is saved when compensation starts, before the interrupted step is compensated.
+      var stored = host.Client.GetAsync(context.SagaId).GetAwaiter().GetResult();
+      storedWhileCompensating = [.. stored!.Steps.Select(s => s.Status)];
     };
 
     await host.RunDueAsync();
@@ -181,6 +189,48 @@ public sealed class SagaClientTests
     var saga = await host.Client.GetAsync(id, TestContext.Current.CancellationToken);
     Assert.Equal(SagaStatus.Compensated, saga?.Status);
     Assert.Equal(SagaFailureKind.Cancelled, saga?.Failure?.Kind);
-    Assert.Equal(["A@1", "B@1", "undo:A@1"], host.Script.Journal);
+    // B ran, but its success was never saved: it is compensated as interrupted, before A.
+    Assert.Equal(["A@1", "B@1", "interrupt:B@1", "undo:A@1"], host.Script.Journal);
+    Assert.Equal([StepStatus.Compensated, StepStatus.Compensated], saga?.Steps.Select(s => s.Status));
+    Assert.Equal([StepStatus.Succeeded, StepStatus.Interrupted], storedWhileCompensating);
+  }
+
+  [Fact]
+  public async Task Cancelling_a_saga_before_its_polling_step_saved_an_operation_skips_cancelling_the_operation()
+  {
+    await using var host = SagaTestHost.Create(new SagaShape().Step("A").PollingStep("B"));
+    var id = await host.StartAsync();
+    host.Script.Execute["A"] = context =>
+    {
+      host.Client.CancelAsync(context.SagaId).GetAwaiter().GetResult();
+      return StepResult.Success();
+    };
+
+    await host.RunDueAsync();
+    var saga = await host.RunUntilFinishedAsync(id);
+
+    Assert.Equal(SagaStatus.Compensated, saga.Status);
+    // A's success was dropped with the run, so A is the interrupted step; B never started.
+    Assert.Equal(["A@1", "interrupt:A@1"], host.Script.Journal);
+    Assert.Equal([StepStatus.Compensated], saga.Steps.Select(s => s.Status));
+  }
+
+  [Fact]
+  public async Task A_failing_compensation_of_an_interrupted_step_is_retried_then_marked_failed_and_the_others_still_run()
+  {
+    await using var host = SagaTestHost.Create(
+      new SagaShape().Step("A").PollingStep("B"),
+      configureSaga: o => o.CompensationRetry.MaxAttempts = 2);
+    var id = await host.StartAsync();
+    host.Script.Interrupt["B"] = _ => throw new InvalidOperationException("The operation can't be cancelled right now.");
+    await host.RunUntilWaitingAsync(id);
+
+    await host.Client.CancelAsync(id, TestContext.Current.CancellationToken);
+    var saga = await host.RunUntilFinishedAsync(id);
+
+    Assert.Equal(SagaStatus.Failed, saga.Status);
+    Assert.Equal(SagaFailureKind.Cancelled, saga.Failure?.Kind);
+    Assert.Equal([StepStatus.Compensated, StepStatus.CompensationFailed], saga.Steps.Select(s => s.Status));
+    Assert.Equal(["A@1", "start:B", "cancel:B@1", "cancel:B@2", "undo:A@1"], host.Script.Journal);
   }
 }

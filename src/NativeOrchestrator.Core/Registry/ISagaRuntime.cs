@@ -26,7 +26,10 @@ internal interface ISagaRuntime
   /// <summary>Runs a step. Saves the data and step state into the records unless the step fails.</summary>
   Task<StepResult> ExecuteStepAsync(SagaRecord saga, StepRecord step, StepDefinition definition, IServiceProvider services, CancellationToken cancellationToken);
 
-  /// <summary>Compensates a step. Saves the data into the record if it succeeds.</summary>
+  /// <summary>
+  /// Compensates a step: <see cref="SagaStep{TData}.CompensateInterruptedAsync"/> if it was interrupted, otherwise
+  /// <see cref="SagaStep{TData}.CompensateAsync"/>. Saves the data into the record if it succeeds.
+  /// </summary>
   Task CompensateStepAsync(SagaRecord saga, StepRecord step, StepDefinition definition, IServiceProvider services, CancellationToken cancellationToken);
 
   /// <summary>Calls the saga's completion or failure hook.</summary>

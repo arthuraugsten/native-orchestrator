@@ -37,6 +37,9 @@ public sealed class Script
 
   public Dictionary<string, Action<StepContext<TestData>>> Compensate { get; } = [];
 
+  /// <summary>Runs when an interrupted step is compensated (for polling steps, when its operation is cancelled).</summary>
+  public Dictionary<string, Action<StepContext<TestData>>> Interrupt { get; } = [];
+
   /// <summary>For polling steps: decides each check's result.</summary>
   public Dictionary<string, Func<StepContext<TestData>, PollResult>> Check { get; } = [];
 
@@ -131,6 +134,14 @@ public sealed class ScriptedStep : SagaStep<TestData>
       behaviour(context);
     return Task.CompletedTask;
   }
+
+  public override Task CompensateInterruptedAsync(StepContext<TestData> context, CancellationToken cancellationToken)
+  {
+    _script.Write($"interrupt:{context.StepName}@{context.Attempt}", context.TimeProvider.GetUtcNow());
+    if (_script.Interrupt.TryGetValue(context.StepName, out var behaviour))
+      behaviour(context);
+    return Task.CompletedTask;
+  }
 }
 
 public sealed class ScriptedPollingStep : PollingSagaStep<TestData, string>
@@ -161,6 +172,14 @@ public sealed class ScriptedPollingStep : PollingSagaStep<TestData, string>
   {
     _script.Write($"undo:{context.StepName}@{context.Attempt}", context.TimeProvider.GetUtcNow());
     if (_script.Compensate.TryGetValue(context.StepName, out var behaviour))
+      behaviour(context);
+    return Task.CompletedTask;
+  }
+
+  protected override Task CancelOperationAsync(StepContext<TestData> context, string operation, CancellationToken cancellationToken)
+  {
+    _script.Write($"cancel:{context.StepName}@{context.Attempt}", context.TimeProvider.GetUtcNow());
+    if (_script.Interrupt.TryGetValue(context.StepName, out var behaviour))
       behaviour(context);
     return Task.CompletedTask;
   }

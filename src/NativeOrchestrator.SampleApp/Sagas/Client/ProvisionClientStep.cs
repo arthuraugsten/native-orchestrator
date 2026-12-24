@@ -8,7 +8,8 @@ namespace NativeOrchestrator.SampleApp.Sagas.Client;
 /// </summary>
 /// <remarks>
 /// The compensation runs when a later step fails or times out, or the saga is cancelled or exceeds its maximum duration,
-/// after this step succeeded.
+/// after this step succeeded. If that happens while this step is polling, or this step times out, the operation is
+/// cancelled instead (<see cref="CancelOperationAsync"/>).
 /// </remarks>
 public sealed class ProvisionClientStep : PollingSagaStep<ClientSagaData, string>
 {
@@ -31,6 +32,11 @@ public sealed class ProvisionClientStep : PollingSagaStep<ClientSagaData, string
 
     return status.ToPollResult();
   }
+
+  // Interrupted while the operation ran (the saga was cancelled or timed out, or this step timed out): revert it, as
+  // it may still finish in the external system.
+  protected override Task CancelOperationAsync(StepContext<ClientSagaData> context, string operation, CancellationToken cancellationToken) =>
+    _apiManagement.RevertAsync(operation, cancellationToken);
 
   public override async Task CompensateAsync(StepContext<ClientSagaData> context, CancellationToken cancellationToken)
   {

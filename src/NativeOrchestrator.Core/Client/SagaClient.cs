@@ -132,8 +132,8 @@ internal sealed class SagaClient : ISagaClient
     if (saga.Status.IsFinished())
       return null;
 
-    if (saga.Status == SagaStatus.Compensating)
-      return saga.FindLatestSucceededStep()?.Name;
+    if (saga.IsCompensating())
+      return saga.FindNextStepToCompensate()?.Name;
 
     if (_registry.TryGet(saga.SagaType, out var runtime) && saga.CurrentStepIndex < runtime.Steps.Count)
       return runtime.Steps[saga.CurrentStepIndex].Name;

@@ -203,10 +203,22 @@ public sealed class SagaRecord
     };
   }
 
+  /// <summary>Whether the saga was created and hasn't started yet.</summary>
+  internal bool IsPending() => Status == SagaStatus.Pending;
+
+  /// <summary>Whether the saga is running its steps: running one now, or waiting for a poll or a retry.</summary>
+  internal bool IsRunningOrWaiting() => Status is SagaStatus.Running or SagaStatus.Waiting;
+
+  /// <summary>Whether the saga is compensating its steps.</summary>
+  internal bool IsCompensating() => Status == SagaStatus.Compensating;
+
+  /// <summary>Whether every step of the saga succeeded.</summary>
+  internal bool IsCompleted() => Status == SagaStatus.Completed;
+
   /// <summary>Starts a pending saga. Returns <see langword="false"/> if it had already started.</summary>
   internal bool Start(DateTimeOffset nowUtc)
   {
-    if (Status != SagaStatus.Pending)
+    if (!IsPending())
       return false;
 
     Status = SagaStatus.Running;
@@ -257,13 +269,15 @@ public sealed class SagaRecord
     return null;
   }
 
-  /// <summary>The latest step that succeeded and isn't compensated yet: the next one to compensate.</summary>
-  internal StepRecord? FindLatestSucceededStep()
+  /// <summary>
+  /// The latest step that succeeded or was interrupted and isn't compensated yet: the next one to compensate.
+  /// </summary>
+  internal StepRecord? FindNextStepToCompensate()
   {
     StepRecord? latest = null;
     foreach (var step in _steps)
     {
-      if (step.Status == StepStatus.Succeeded && (latest is null || step.StepIndex > latest.StepIndex))
+      if ((step.IsSucceeded() || step.IsInterrupted()) && (latest is null || step.StepIndex > latest.StepIndex))
         latest = step;
     }
 
@@ -274,7 +288,7 @@ public sealed class SagaRecord
   {
     foreach (var step in _steps)
     {
-      if (step.Status == StepStatus.CompensationFailed)
+      if (step.IsCompensationFailed())
         return true;
     }
 
@@ -295,22 +309,22 @@ public sealed class SagaRecord
   /// </summary>
   internal void WaitUntil(DateTimeOffset dueAtUtc)
   {
-    if (Status != SagaStatus.Compensating)
+    if (!IsCompensating())
       Status = SagaStatus.Waiting;
 
     NextRunAtUtc = dueAtUtc;
   }
 
   /// <summary>
-  /// Starts compensating: any step still in progress fails with <paramref name="error"/>, and the saga keeps why it
-  /// failed and is due now.
+  /// Starts compensating: any step still in progress is interrupted with <paramref name="error"/>, so it is compensated
+  /// first, and the saga keeps why it failed and is due now.
   /// </summary>
   internal void BeginCompensation(SagaFailureKind kind, string? stepName, string error, DateTimeOffset nowUtc)
   {
     foreach (var step in _steps)
     {
-      if (step.Status == StepStatus.InProgress)
-        step.Fail(error, nowUtc);
+      if (step.IsInProgress())
+        step.Interrupt(error, nowUtc);
     }
 
     Status = SagaStatus.Compensating;

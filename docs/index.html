@@ -306,7 +306,7 @@
   <main>
     <section id="overview">
       <h1>NativeOrchestrator</h1>
-      <p class="lead">A central orchestrator for <b>long-running sagas</b> on the .NET Generic Host. It calls external systems, polls them until their work finishes, and compensates the steps that succeeded when a later one fails. There is no workflow engine: every saga is a database row with a due time, so nothing waits in memory.</p>
+      <p class="lead">A central orchestrator for <b>long-running sagas</b> on the .NET Generic Host. It calls external systems, polls them until their work finishes, and compensates the steps that succeeded, and the one that was interrupted, when a later one fails, the saga is cancelled or something times out. There is no workflow engine: every saga is a database row with a due time, so nothing waits in memory.</p>
       <div class="stats" id="stats"></div>
       <div class="card panel">
         <h3>Projects</h3>
@@ -495,11 +495,13 @@ const DOCS = {
     <<abstract>>
     +ExecuteAsync(StepContext~TData~ context) StepResult
     +CompensateAsync(StepContext~TData~ context)
+    +CompensateInterruptedAsync(StepContext~TData~ context)
   }
   class PollingSagaStep~TData~ {
     <<abstract>>
     #StartAsync(context) TOperation
     #CheckAsync(context, TOperation operation) PollResult
+    #CancelOperationAsync(context, TOperation operation)
   }
   class HttpSagaStep~TData~ {
     <<abstract>>
@@ -512,6 +514,7 @@ const DOCS = {
     #CreateStartRequest(context) HttpRequestMessage
     #ReadStatusAsync(context, HttpResponseMessage response) PollResult
     #CreateStatusRequest(context, Uri statusUri) HttpRequestMessage
+    #CreateCancelRequest(context, Uri statusUri) HttpRequestMessage?
   }
   class ISagaBuilder~TData~ {
     <<interface>>
@@ -608,12 +611,15 @@ const DOCS = {
   R->>S: SaveAsync with the old version
   S-->>R: SagaConcurrencyException, the run drops its work
   N->>S: claim
-  N->>N: sees the flag, compensates succeeded steps
+  N->>N: sees the flag, interrupts the step in progress
+  N->>S: save Compensating
+  N->>N: CompensateInterruptedAsync, then succeeded steps, latest first
   N->>S: save Compensated (FailureKind Cancelled)`,
       notes: [
         "Pending, Running and Waiting sagas can be cancelled. Finished, skipped or compensating ones answer 409 (NotCancellable).",
         "A second request answers AlreadyRequested.",
         "The cost of never losing a cancellation is possibly repeating one step, which steps must allow anyway.",
+        "The step in progress (polling, waiting for a retry, or running when the cancellation came, even without a saved record) becomes Interrupted and is compensated first with CompensateInterruptedAsync; a PollingSagaStep cancels its saved operation.",
       ],
     },
     {
@@ -705,7 +711,7 @@ const DOCS = {
   Running --> Completed: the last step succeeded
   Running --> Compensating: step failed, step or saga timed out, cancelled
   Waiting --> Compensating: cancelled or saga timed out
-  Compensating --> Compensated: every succeeded step undone
+  Compensating --> Compensated: interrupted and succeeded steps undone
   Compensating --> Failed: a compensation failed after its retries
   Completed --> [*]
   Compensated --> [*]
@@ -721,8 +727,12 @@ const DOCS = {
       id: "step",
       title: "Step run",
       diagram: `flowchart TD
-  A([The step is due]) --> T{"Past the step Timeout<br/>or the saga MaxDuration?"}
-  T -- yes --> TO[StepTimedOut / SagaTimedOut] --> F
+  A([The step is due]) --> K{"Cancelled or past<br/>the saga MaxDuration?"}
+  K -- yes --> I["Step Interrupted<br/>(Cancelled / SagaTimedOut)"] --> CP
+  K -- no --> T{"Past the step Timeout?"}
+  T -- yes --> TC{ContinueOnError?}
+  TC -- no --> TI["Step Interrupted<br/>(StepTimedOut)"] --> CP
+  TC -- yes --> TF[Step Failed] --> N
   T -- no --> X["ExecuteAsync<br/>(bounded by ExecutionTimeout)"]
   X --> R{Outcome}
   R -- "Success()" --> S[Step Succeeded, save] --> N([Next step in the same run])
@@ -738,6 +748,7 @@ const DOCS = {
         "An exception is transient (durable retry). StepResult.Failure or StepFailedException is permanent.",
         "HTTP: 408, 429 and 5xx are transient; other 4xx are permanent.",
         "The step timeout is measured from the step's first start, so restarts don't reset it.",
+        "An Interrupted step may still be running in the external system, so it is compensated; a Failed one isn't.",
         "Changes to context.Data are saved when a step succeeds or polls, and dropped when it fails.",
       ],
     },
@@ -756,24 +767,29 @@ const DOCS = {
         "HttpPollingSagaStep implements StartAsync and CheckAsync for 202 Accepted + Location: 202 keeps polling, other 2xx go to ReadStatusAsync.",
         "History records only the first wait (StepWaiting), not each check, so sagas can poll for days.",
         "A wait never goes past the step's deadline.",
+        "If the step is interrupted (saga cancelled or timed out, step timed out), CancelOperationAsync gets the saved operation; with no saved operation, nothing is called.",
       ],
     },
     {
       id: "compensation",
       title: "Compensation",
       diagram: `flowchart TD
-  A([Saga is Compensating]) --> B[Succeeded steps, latest first]
+  A([Saga is Compensating]) --> B[The interrupted step, then succeeded steps, latest first]
   B --> C{Another step to undo?}
   C -- no --> D{Any CompensationFailed?}
   D -- no --> CO([Compensated])
   D -- yes --> FA([Failed: needs manual action])
-  C -- yes --> U["CompensateAsync<br/>(IdempotencyKey ends with :compensate)"]
-  U -- ok --> M[StepCompensated, save] --> C
+  C -- interrupted --> UI["CompensateInterruptedAsync<br/>(PollingSagaStep: CancelOperationAsync)"]
+  C -- succeeded --> U["CompensateAsync"]
+  UI -- ok --> M[StepCompensated, save] --> C
+  U -- ok --> M
+  UI -- exception --> RT
   U -- exception --> RT{"CompensationRetry:<br/>attempts left?"}
   RT -- yes --> W([Due after the backoff, run ends])
   RT -- no --> CF[StepCompensationFailed, save] --> C`,
       notes: [
-        "Only steps that succeeded are compensated; the failed step isn't.",
+        "Steps that succeeded are compensated, and so is the Interrupted step, first. A step that failed on its own isn't.",
+        "Both hooks use the IdempotencyKey ending with :compensate. An interrupted step ends Compensated; its Error keeps why it was interrupted.",
         "A broken compensation is never retried forever: after CompensationRetry it is marked and the others still run.",
         "OnFailedAsync runs once compensation finishes, with Status Compensated or Failed.",
       ],
@@ -847,7 +863,7 @@ const DOCS = {
     { name: "SagaClient", asm: "Core", kind: "class", vis: "internal", role: "Validates data, creates the row, wakes the worker", deps: ["SagaRegistry", "SagaOptions", "ISagaRepository", "SagaWorkSignal", "TimeProvider"] },
     { name: "SagaEngine", asm: "Core", kind: "class", vis: "internal", role: "Runs one claimed saga: steps, saves, hooks", deps: ["SagaRegistry", "ISagaWorkQueue", "SagaStepExecutor", "CompensationRunner", "LeaseKeeper", "SagaOptions", "ISagaLifecycleObserver", "SagaDiagnostics", "TimeProvider"] },
     { name: "SagaStepExecutor", asm: "Core", kind: "class", vis: "internal", role: "Runs a step and decides success, poll, retry or failure", deps: ["IRetryPolicy", "IBackoffStrategy", "StepInvoker", "SagaDiagnostics", "TimeProvider"] },
-    { name: "CompensationRunner", asm: "Core", kind: "class", vis: "internal", role: "Undoes succeeded steps, latest first", deps: ["IRetryPolicy", "StepInvoker", "SagaDiagnostics", "TimeProvider"] },
+    { name: "CompensationRunner", asm: "Core", kind: "class", vis: "internal", role: "Undoes the interrupted step, then succeeded steps, latest first", deps: ["IRetryPolicy", "StepInvoker", "SagaDiagnostics", "TimeProvider"] },
     { name: "LeaseKeeper", asm: "Core", kind: "class", vis: "internal", role: "Renews the lease during a run; cancels it when lost", deps: ["ISagaWorkQueue", "TimeProvider"] },
     { name: "StepInvoker", asm: "Core", kind: "class", vis: "internal", role: "Calls a step with ExecutionTimeout and catches its exceptions", deps: [] },
     { name: "SagaRegistry", asm: "Core", kind: "class", vis: "internal", role: "Every registered saga; builds and validates them at startup", deps: ["SagaRuntime"] },
@@ -875,7 +891,7 @@ const DOCS = {
     { name: "ISagaLifecycleObserver", asm: "Core", kind: "interface", vis: "public", role: "Receives every saved history event, at most once", impl: ["LoggingSagaObserver"] },
     { name: "Saga<TData>", asm: "Core", kind: "abstract", vis: "public", role: "Base class: Configure, Validate, OnCompletedAsync, OnFailedAsync", deps: ["ISagaBuilder<TData>"] },
     { name: "ISagaBuilder<TData>", asm: "Core", kind: "interface", vis: "public", role: "Declares steps in Configure", impl: ["SagaBuilder"] },
-    { name: "SagaStep<TData>", asm: "Core", kind: "abstract", vis: "public", role: "Base step: ExecuteAsync, CompensateAsync", deps: ["StepContext<TData>"] },
+    { name: "SagaStep<TData>", asm: "Core", kind: "abstract", vis: "public", role: "Base step: ExecuteAsync, CompensateAsync, CompensateInterruptedAsync", deps: ["StepContext<TData>"] },
     { name: "StepContext<TData>", asm: "Core", kind: "class", vis: "public", role: "Data, idempotency key, attempt, state, services, clock", deps: ["ISagaSerializer", "TimeProvider"] },
     { name: "StepOptions", asm: "Core", kind: "class", vis: "public", role: "Per-step overrides: timeouts, retries, polling, ContinueOnError", deps: [] },
     { name: "SagaOptions", asm: "Core", kind: "class", vis: "public", role: "Per-saga options, named by saga type", deps: [] },
@@ -892,8 +908,8 @@ const DOCS = {
     { name: "SqlServerSagaMaintenanceStore", asm: "Data.SqlServer", kind: "class", vis: "internal", role: "Lease rows in MaintenanceLeases; batched purge with UPDLOCK, READPAST", deps: ["SagaDbContext"] },
     { name: "LoggingSagaObserver", asm: "SampleApp", kind: "class", vis: "public", role: "Example observer in the app", deps: [] },
     { name: "ClientSaga", asm: "SampleApp", kind: "class", vis: "public", role: "The app's saga: provision, then synchronize; single-instance, every 5 minutes", deps: ["ProvisionClientStep", "SynchronizeClientStep"] },
-    { name: "ProvisionClientStep", asm: "SampleApp", kind: "class", vis: "public", role: "PollingSagaStep; compensates with RevertAsync", deps: ["IApiManagementService"] },
-    { name: "SynchronizeClientStep", asm: "SampleApp", kind: "class", vis: "public", role: "PollingSagaStep; compensates with RevertAsync", deps: ["IApiManagementService"] },
+    { name: "ProvisionClientStep", asm: "SampleApp", kind: "class", vis: "public", role: "PollingSagaStep; compensates and cancels with RevertAsync", deps: ["IApiManagementService"] },
+    { name: "SynchronizeClientStep", asm: "SampleApp", kind: "class", vis: "public", role: "PollingSagaStep; compensates and cancels with RevertAsync", deps: ["IApiManagementService"] },
     { name: "IApiManagementService", asm: "SampleApp", kind: "interface", vis: "public", role: "Operations behind API Management: start, status, revert", impl: ["ApiManagementService"] },
     { name: "ApiManagementService", asm: "SampleApp", kind: "class", vis: "public", role: "In-memory simulation: each operation finishes after a random delay", deps: ["TimeProvider"] },
   ],
@@ -1051,6 +1067,7 @@ const DOCS = {
         "202 keeps polling and honours Retry-After (capped at MaxDelay). Other 2xx responses go to ReadStatusAsync.",
         "The operation saved in the step state is an HttpPollingOperation with the status URI, so compensation can use it.",
         "Override CreateStatusRequest to change the status request.",
+        "Override CreateCancelRequest to stop the operation when the step is interrupted; it is sent with the :compensate key, and 404 or 410 count as cancelled.",
       ],
       code: [
         { label: "GenerateReportStep.cs", lang: "cs", code: `public sealed class GenerateReportStep : HttpPollingSagaStep<ReportGenerationData>
@@ -1076,6 +1093,9 @@ const DOCS = {
     context.Data.DownloadUrl = report?.DownloadUrl;
     return PollResult.Succeeded();
   }
+
+  protected override HttpRequestMessage? CreateCancelRequest(StepContext<ReportGenerationData> context, Uri statusUri) =>
+    new(HttpMethod.Delete, statusUri);
 }` },
       ],
     },
@@ -1083,9 +1103,10 @@ const DOCS = {
       id: "compensation",
       group: "Define",
       title: "Compensation",
-      summary: "When a step fails (or times out, or the saga is cancelled), every step that succeeded is compensated, latest first.",
+      summary: "When a step fails (or times out, or the saga is cancelled or times out), the interrupted step and every step that succeeded are compensated, latest first.",
       points: [
         "Override CompensateAsync. It runs at least once, so make it idempotent; its key ends with :compensate.",
+        "A step stopped while in progress is Interrupted and compensated first with CompensateInterruptedAsync (a no-op by default). It may not have started, may still be running, or may have finished unrecorded. PollingSagaStep implements it by calling CancelOperationAsync with the saved operation.",
         "Failed compensations are retried with CompensationRetry, then marked CompensationFailed; the others still run and the saga ends Failed.",
         "ContinueOnError on a step means its failure doesn't compensate the saga.",
       ],
@@ -1107,6 +1128,9 @@ const DOCS = {
 
   await _apiManagement.RevertAsync(operation, cancellationToken);
 }` },
+        { label: "Cancel an interrupted operation", lang: "cs", code: `// In a PollingSagaStep: the step was interrupted while the operation ran, so stop it.
+protected override Task CancelOperationAsync(StepContext<ClientSagaData> context, string operation, CancellationToken cancellationToken) =>
+  _apiManagement.RevertAsync(operation, cancellationToken);` },
       ],
     },
     {

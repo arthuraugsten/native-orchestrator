@@ -101,7 +101,7 @@ public sealed class SagaRecordTests
   }
 
   [Fact]
-  public void Starting_compensation_fails_the_step_in_progress_and_keeps_why_the_saga_failed()
+  public void Starting_compensation_interrupts_the_step_in_progress_and_keeps_why_the_saga_failed()
   {
     var saga = SagaRecord.Create(Guid.CreateVersion7(), "orders", null, null, "{}", Now);
     saga.Start(Now);
@@ -115,7 +115,10 @@ public sealed class SagaRecordTests
     Assert.Equal(SagaFailureKind.Cancelled, saga.FailureKind);
     Assert.Equal("Cancellation was requested.", saga.Error);
     Assert.Equal(Now.AddMinutes(1), saga.NextRunAtUtc);
-    Assert.Equal([StepStatus.Succeeded, StepStatus.Failed], saga.Steps.Select(s => s.Status));
+    Assert.Equal([StepStatus.Succeeded, StepStatus.Interrupted], saga.Steps.Select(s => s.Status));
+    Assert.Equal("Cancellation was requested.", saga.Steps[1].Error);
+    // The interrupted step is the first to compensate.
+    Assert.Equal("B", saga.FindNextStepToCompensate()?.Name);
 
     // A compensating saga that waits for a retry stays compensating.
     saga.WaitUntil(Now.AddMinutes(10));

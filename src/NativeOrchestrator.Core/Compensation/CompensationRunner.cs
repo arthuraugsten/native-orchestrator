@@ -2,7 +2,7 @@ using Microsoft.Extensions.Logging;
 
 namespace NativeOrchestrator;
 
-/// <summary>Compensates a failed saga's succeeded steps, latest first, one per call.</summary>
+/// <summary>Compensates a failed saga's succeeded and interrupted steps, latest first, one per call.</summary>
 internal sealed class CompensationRunner
 {
   private readonly IRetryPolicy _retryPolicy;
@@ -25,7 +25,7 @@ internal sealed class CompensationRunner
   public async Task<RunOutcome> CompensateNextAsync(SagaRun run, CancellationToken runToken)
   {
     var saga = run.Saga;
-    var step = saga.FindLatestSucceededStep();
+    var step = saga.FindNextStepToCompensate();
 
     if (step is null)
       return RunOutcome.Done;
