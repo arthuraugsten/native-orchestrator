@@ -1354,7 +1354,7 @@ internal sealed partial class AppJsonContext : JsonSerializerContext;` },
       title: "Stores",
       summary: "SQL Server 2025 out of the box, the in-memory store for tests, or your own provider: one NativeOrchestrator.Data.* project each.",
       points: [
-        "UseSqlServer (NativeOrchestrator.Data.SqlServer) adds the store and the locking claim (UPDLOCK, READPAST). It targets SQL Server 2025 (EF Core compatibility level 170) and stores saga data in a native json column (step state stays nvarchar(max), since it can be a bare JSON scalar). It uses EF Core internally; AddHealthChecks().AddSqlServerSagaStore() checks the database.",
+        "UseSqlServer (NativeOrchestrator.Data.SqlServer) adds the store and the locking claim (UPDLOCK, READPAST). It targets SQL Server 2025 (EF Core compatibility level 170) and stores saga data in a native json column (step state stays nvarchar(max), since it can be a bare JSON scalar). It uses EF Core internally; AddHealthChecks().AddSqlServerSagaStore(tags: [\"ready\"]) checks the database, for the readiness endpoint only.",
         "The library never creates or changes the database. Create it separately and run Scripts/saga.sql in it before starting the app. The script creates only what is missing, so it is safe to run again; changing an existing table needs its own ALTER script.",
         "UseInMemoryStore (NativeOrchestrator.Data.InMemory) keeps sagas in memory, for tests and local experiments.",
         "A custom store is its own NativeOrchestrator.Data.{Provider} project that references Core only. It implements ISagaRepository and ISagaWorkQueue with any data access (EF Core isn't required) and must pass SagaStoreContractTests. To support AddMaintenance, it also implements ISagaMaintenanceStore and passes SagaMaintenanceStoreContractTests.",
@@ -1362,7 +1362,13 @@ internal sealed partial class AppJsonContext : JsonSerializerContext;` },
       ],
       code: [
         { label: "SQL Server", lang: "cs", code: `.UseSqlServer(configuration.GetSection("SagaOrchestrator:SqlServer"), sql => sql.ConnectionString = connectionString)` },
-        { label: "Health check", lang: "cs", code: `builder.Services.AddHealthChecks().AddSqlServerSagaStore();` },
+        { label: "Health checks", lang: "cs", code: `const string ReadyTag = "ready";
+
+builder.Services.AddHealthChecks().AddSqlServerSagaStore(tags: [ReadyTag]);
+...
+// Liveness checks nothing: a database outage takes the instance out of the load balancer without restarting it.
+app.MapHealthChecks("/health/live", new HealthCheckOptions { Predicate = _ => false });
+app.MapHealthChecks("/health/ready", new HealthCheckOptions { Predicate = check => check.Tags.Contains(ReadyTag) });` },
         { label: "Tests", lang: "cs", code: `services.AddSagaOrchestrator()
   .AddSaga<OrderSaga, OrderData>("orders")
   .UseInMemoryStore();` },
@@ -1374,7 +1380,7 @@ sqlcmd -S <server> -d <database> -b -i src/NativeOrchestrator.Data.SqlServer/Scr
       id: "observability",
       group: "Operate",
       title: "Observability",
-      summary: "Source-generated logs, a Meter and an ActivitySource, all named SagaOrchestrator, plus a database health check in the app.",
+      summary: "Source-generated logs, a Meter and an ActivitySource, all named SagaOrchestrator, plus liveness (/health/live, no checks) and readiness (/health/ready, the database) endpoints in the app.",
       points: [
         "Metrics: sagaorchestrator.steps, sagaorchestrator.step.duration, sagaorchestrator.sagas.finished, sagaorchestrator.schedule.occurrences.",
         "Activity saga.run with saga.id, saga.type and saga.status tags.",

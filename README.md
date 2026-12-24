@@ -74,7 +74,7 @@ set up by the host). Status URLs are the request's path base plus `/sagas/{id}`,
 application, not inside another group. Call it once: the endpoint names are unique. Without `AddApi()` it fails at startup.
 Exception handling, problem details and health checks stay with the host.
 
-The endpoints (`/health` is the app's own):
+The endpoints (the `/health/...` endpoints are the app's own):
 
 | Request | Answer |
 | --- | --- |
@@ -82,7 +82,8 @@ The endpoints (`/health` is the app's own):
 | `GET /sagas/{id}` | The saga: status, current step, data, steps (with checks and errors), failure. |
 | `GET /sagas/{id}/history` | Its history, oldest first. |
 | `POST /sagas/{id}/cancel` | `202` (requested), `409` (finished, skipped or already compensating), `404`. |
-| `GET /health` | Checks the saga database. |
+| `GET /health/live` | Liveness: `200 Healthy` while the process answers. It checks nothing, so a database outage doesn't restart the instance. |
+| `GET /health/ready` | Readiness: `200 Healthy` when the saga database can be reached, `503 Unhealthy` when it can't. |
 
 ## How it works
 
@@ -334,7 +335,10 @@ The script creates the schema, tables and indexes in one transaction. It creates
 an existing object, so it is safe to run again, but a later change to an existing table needs its own `ALTER` script.
 The app's login only needs to read and write: `GRANT SELECT, INSERT, UPDATE, DELETE ON SCHEMA::saga TO <user>`.
 
-`AddHealthChecks().AddSqlServerSagaStore()` checks that the database can be reached. By default the
+`AddHealthChecks().AddSqlServerSagaStore(tags: ["ready"])` checks that the database can be reached. Map it on a
+readiness endpoint only, as the app does (`/health/ready` takes the checks tagged `ready`; `/health/live` takes none):
+when the database is down, an instance should stop taking HTTP traffic, not be restarted, and its worker keeps retrying
+claims after `ScanInterval` on its own. Use `/health/live` for liveness and startup probes. By default the
 store claims with `UPDLOCK, READPAST`, so instances never claim the same saga.
 `UseLockingClaim: false` uses the provider-neutral `ExecuteUpdate` claim. Under contention, that claim can hand a saga
 to two instances; the lease token on save rejects the second.
