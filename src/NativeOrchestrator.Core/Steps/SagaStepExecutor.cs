@@ -118,7 +118,14 @@ internal sealed class SagaStepExecutor
   private RunOutcome FailStep(SagaRun run, StepRecord step, EffectiveStepOptions options, SagaFailureKind kind, string error)
   {
     error = run.Truncate(error);
-    step.Fail(error, run.Now);
+
+    // A step that timed out may still be running in the external system: unless the saga carries on, it is
+    // compensated as interrupted.
+    if (kind == SagaFailureKind.StepTimedOut && !options.ContinueOnError)
+      step.Interrupt(error, run.Now);
+    else
+      step.Fail(error, run.Now);
+
     run.Record(kind == SagaFailureKind.StepTimedOut ? SagaEventType.StepTimedOut : SagaEventType.StepFailed, step.Name, error);
 
     SagaLog.StepFailed(_logger, step.Name, run.Saga.Id, error);

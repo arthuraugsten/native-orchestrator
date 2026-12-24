@@ -1,7 +1,8 @@
 # NativeOrchestrator
 
 A saga orchestrator for long-running work, built on the .NET Generic Host. It is a central service: it calls external
-systems, polls them until they finish, and compensates the steps that succeeded when a later one fails. Every state
+systems, polls them until they finish, and compensates the steps that succeeded (and the one that was interrupted) when
+a later one fails, the saga is cancelled or something times out. Every state
 change is saved to a database, so a saga can run for days and survive restarts and deployments.
 
 - **Base classes** for sagas and steps (plain, polling, HTTP), with a typed data object per saga.
@@ -103,7 +104,7 @@ Pending ─► Running ⇄ Waiting ─► Completed
               │
               ├─ step failed / step timed out / saga timed out / cancelled
               ▼
-        Compensating ─► Compensated          (every succeeded step undone, latest first)
+        Compensating ─► Compensated          (the interrupted step, then every succeeded step undone, latest first)
               └───────► Failed               (a compensation failed after its retries: needs manual action)
 
 Skipped    (a scheduled occurrence blocked by a single-instance saga: stored, never run)
@@ -117,10 +118,19 @@ Skipped    (a scheduled occurrence blocked by a single-instance saga: stored, ne
 | returns `StepResult.Poll(delay?)` | Saved as `Waiting`, due after the polling delay (or `delay`, capped at `MaxDelay`). |
 | throws (transient) | `IRetryPolicy` decides: due again after a backoff, or the step fails after `MaxAttempts`. |
 | returns `StepResult.Failure(...)` or throws `StepFailedException` | Fails without retries. |
-| runs past `StepOptions.Timeout` (measured from its first start) | Fails as `StepTimedOut`. |
+| runs past `StepOptions.Timeout` (measured from its first start) | Is `Interrupted`, and the saga fails as `StepTimedOut`. With `ContinueOnError` it is `Failed` instead. |
 
 A failed step compensates the saga, unless it has `ContinueOnError`. Compensations are retried with
 `CompensationRetry`. If one still fails, the rest still run and the saga ends `Failed`.
+
+**The interrupted step.** A step can be stopped while it is in progress: the saga is cancelled or exceeds `MaxDuration`,
+or the step times out. Its work may still be running in the external system, or may have finished without the saga
+recording it, for example when a cancellation drops the run that was executing it. That step becomes `Interrupted` and is
+compensated first, with `CompensateInterruptedAsync` instead of `CompensateAsync`, then the succeeded steps, latest
+first. `CompensateInterruptedAsync` does nothing by default. A `PollingSagaStep` calls `CancelOperationAsync` with the
+saved operation, or does nothing if the operation wasn't saved yet. The step then ends `Compensated` (its `Error` keeps
+why it was interrupted) or `CompensationFailed`. A step that fails on its own (`StepResult.Failure`, a failed check,
+retries used up) isn't compensated.
 
 **Guarantees.** A saga runs on one instance at a time: a lease plus a version check on every save. Cancellation bumps the
 version, so a run that is in progress can't overwrite it. Steps run **at least once**: if an instance dies after calling an
@@ -168,13 +178,15 @@ single-instance with `FailedBlocksNewStarts` off, so a failed run doesn't stop t
 
 | Base class | Use it for | You implement |
 | --- | --- | --- |
-| `SagaStep<TData>` | Anything | `ExecuteAsync`, and `CompensateAsync` if the step can be undone |
-| `PollingSagaStep<TData, TOperation>` | Start an operation, then poll it | `StartAsync` (returns the operation, which is saved), `CheckAsync` |
+| `SagaStep<TData>` | Anything | `ExecuteAsync`, and `CompensateAsync` if the step can be undone; `CompensateInterruptedAsync` if an interrupted run leaves something behind |
+| `PollingSagaStep<TData, TOperation>` | Start an operation, then poll it | `StartAsync` (returns the operation, which is saved), `CheckAsync`; optionally `CancelOperationAsync` |
 | `HttpSagaStep<TData>` | One HTTP call | `ClientName`, `ExecuteAsync` using `SendAsync` |
-| `HttpPollingSagaStep<TData>` | HTTP `202` + `Location` polling | `ClientName`, `CreateStartRequest`, `ReadStatusAsync` |
+| `HttpPollingSagaStep<TData>` | HTTP `202` + `Location` polling | `ClientName`, `CreateStartRequest`, `ReadStatusAsync`; optionally `CreateCancelRequest` |
 
 The HTTP base classes treat `408`, `429` and `5xx` as transient (retried) and other `4xx` as permanent failures.
-`202` keeps polling and honours `Retry-After`.
+`202` keeps polling and honours `Retry-After`. `HttpPollingSagaStep` sends the request from `CreateCancelRequest` (none
+by default; for example a `DELETE` to the status URL) when the step is interrupted, with the `...:compensate`
+idempotency key; `404` and `410` count as cancelled.
 
 ## Scheduling
 

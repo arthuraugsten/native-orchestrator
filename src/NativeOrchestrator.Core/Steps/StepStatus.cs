@@ -12,9 +12,16 @@ public enum StepStatus
   /// <summary>Failed. If the step has <see cref="StepOptions.ContinueOnError"/>, the saga carried on.</summary>
   Failed,
 
-  /// <summary>Succeeded, then was compensated.</summary>
+  /// <summary>Succeeded or was interrupted, then was compensated.</summary>
   Compensated,
 
-  /// <summary>Succeeded, then its compensation failed after all its retries.</summary>
+  /// <summary>Succeeded or was interrupted, then its compensation failed after all its retries.</summary>
   CompensationFailed,
+
+  /// <summary>
+  /// Stopped while in progress, because the saga was cancelled or timed out or the step timed out. It is compensated
+  /// with <see cref="SagaStep{TData}.CompensateInterruptedAsync"/>, then becomes <see cref="Compensated"/> or
+  /// <see cref="CompensationFailed"/>.
+  /// </summary>
+  Interrupted,
 }

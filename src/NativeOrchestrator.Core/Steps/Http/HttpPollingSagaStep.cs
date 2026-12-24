@@ -20,6 +20,10 @@ namespace NativeOrchestrator;
 /// <see cref="ReadStatusAsync"/>. <c>408</c>, <c>429</c> and <c>5xx</c> throw, so the step is retried. Other
 /// <c>4xx</c> responses fail the step.
 /// </para>
+/// <para>
+/// To stop the operation when the step is interrupted (the saga is cancelled or times out, or the step times out),
+/// override <see cref="CreateCancelRequest"/>.
+/// </para>
 /// </remarks>
 public abstract class HttpPollingSagaStep<TData> : PollingSagaStep<TData, HttpPollingOperation>
   where TData : class
@@ -56,6 +60,39 @@ public abstract class HttpPollingSagaStep<TData> : PollingSagaStep<TData, HttpPo
   /// <param name="statusUri">The status URL.</param>
   protected virtual HttpRequestMessage CreateStatusRequest(StepContext<TData> context, Uri statusUri) =>
     new(HttpMethod.Get, statusUri);
+
+  /// <summary>
+  /// Creates the request that stops the operation after the step was interrupted, for example a <c>DELETE</c> to the
+  /// status URL. Returns <see langword="null"/> by default: nothing is sent.
+  /// </summary>
+  /// <param name="context">The step's context.</param>
+  /// <param name="statusUri">The status URL.</param>
+  /// <remarks>
+  /// The request carries an <c>Idempotency-Key</c> header. <c>404</c> and <c>410</c> count as cancelled (the operation
+  /// is gone); <c>408</c>, <c>429</c> and <c>5xx</c> are retried; other <c>4xx</c> mark the compensation failed.
+  /// </remarks>
+  protected virtual HttpRequestMessage? CreateCancelRequest(StepContext<TData> context, Uri statusUri) => null;
+
+  /// <inheritdoc />
+  protected sealed override async Task CancelOperationAsync(StepContext<TData> context, HttpPollingOperation operation, CancellationToken cancellationToken)
+  {
+    ArgumentNullException.ThrowIfNull(context);
+    ArgumentNullException.ThrowIfNull(operation);
+
+    using var request = CreateCancelRequest(context, operation.StatusUri);
+    if (request is null)
+      return;
+
+    request.Headers.TryAddWithoutValidation(SagaHttp.IdempotencyKeyHeader, context.IdempotencyKey);
+
+    var client = _httpClientFactory.CreateClient(ClientName);
+    using var response = await client.SendAsync(request, cancellationToken).ConfigureAwait(false);
+
+    if (response.StatusCode is HttpStatusCode.NotFound or HttpStatusCode.Gone)
+      return;
+
+    SagaHttp.ThrowIfFailed(response);
+  }
 
   /// <inheritdoc />
   protected sealed override async Task<HttpPollingOperation> StartAsync(StepContext<TData> context, CancellationToken cancellationToken)

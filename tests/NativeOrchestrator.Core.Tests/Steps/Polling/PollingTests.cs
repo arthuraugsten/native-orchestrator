@@ -92,7 +92,7 @@ public sealed class PollingTests
   }
 
   [Fact]
-  public async Task A_polling_step_that_times_out_fails_and_the_earlier_steps_are_compensated_in_reverse_order()
+  public async Task A_polling_step_that_times_out_cancels_its_operation_and_the_earlier_steps_are_compensated_in_reverse_order()
   {
     await using var host = SagaTestHost.Create(new SagaShape()
       .Step("Reserve")
@@ -105,7 +105,11 @@ public sealed class PollingTests
     Assert.Equal(SagaStatus.Compensated, saga.Status);
     Assert.Equal(SagaFailureKind.StepTimedOut, saga.Failure?.Kind);
     Assert.Equal("Ship", saga.Failure?.StepName);
-    Assert.Equal(["undo:Charge@1", "undo:Reserve@1"], host.Script.Journal.Where(e => e.StartsWith("undo:", StringComparison.Ordinal)));
+    Assert.Equal(
+      ["cancel:Ship@1", "undo:Charge@1", "undo:Reserve@1"],
+      host.Script.Journal.Where(e => e.StartsWith("undo:", StringComparison.Ordinal) || e.StartsWith("cancel:", StringComparison.Ordinal)));
+    Assert.Equal([StepStatus.Compensated, StepStatus.Compensated, StepStatus.Compensated], saga.Steps.Select(s => s.Status));
+    Assert.StartsWith("Step 'Ship' didn't finish within its timeout", saga.Steps[2].Error, StringComparison.Ordinal);
     // The last check is due exactly at the timeout, which then fails the step.
     Assert.Equal(TimeSpan.FromHours(2), saga.Steps[2].CompletedAtUtc - saga.Steps[2].StartedAtUtc);
     Assert.Contains(await host.Client.GetHistoryAsync(id, TestContext.Current.CancellationToken), h => h.EventType == SagaEventType.StepTimedOut);
@@ -123,7 +127,41 @@ public sealed class PollingTests
 
     Assert.Equal(SagaStatus.Compensated, saga.Status);
     Assert.Equal(SagaFailureKind.SagaTimedOut, saga.Failure?.Kind);
-    Assert.Equal(StepStatus.Failed, saga.Steps[1].Status);
-    Assert.Contains("undo:A@1", host.Script.Journal);
+    Assert.Equal(StepStatus.Compensated, saga.Steps[1].Status);
+    Assert.Equal(["A@1", "start:Wait", "cancel:Wait@1", "undo:A@1"], host.Script.Journal.Where(e => !e.StartsWith("check:", StringComparison.Ordinal)));
+  }
+
+  [Fact]
+  public async Task A_polling_step_that_times_out_with_ContinueOnError_fails_and_its_operation_is_not_cancelled()
+  {
+    await using var host = SagaTestHost.Create(new SagaShape()
+      .PollingStep("Ship", o =>
+      {
+        o.Timeout = TimeSpan.FromHours(1);
+        o.ContinueOnError = true;
+      })
+      .Step("Notify"));
+    var id = await host.StartAsync();
+
+    var saga = await host.RunUntilFinishedAsync(id);
+
+    Assert.Equal(SagaStatus.Completed, saga.Status);
+    Assert.Equal([StepStatus.Failed, StepStatus.Succeeded], saga.Steps.Select(s => s.Status));
+    Assert.DoesNotContain(host.Script.Journal, e => e.StartsWith("cancel:", StringComparison.Ordinal));
+  }
+
+  [Fact]
+  public async Task A_polling_step_whose_operation_fails_is_not_compensated()
+  {
+    await using var host = SagaTestHost.Create(new SagaShape().Step("A").PollingStep("B"));
+    host.Script.Check["B"] = _ => PollResult.Failed("The export failed.");
+    var id = await host.StartAsync();
+
+    var saga = await host.RunUntilFinishedAsync(id);
+
+    Assert.Equal(SagaStatus.Compensated, saga.Status);
+    Assert.Equal(SagaFailureKind.StepFailed, saga.Failure?.Kind);
+    Assert.Equal([StepStatus.Compensated, StepStatus.Failed], saga.Steps.Select(s => s.Status));
+    Assert.Equal(["A@1", "start:B", "check:B", "undo:A@1"], host.Script.Journal);
   }
 }

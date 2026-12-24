@@ -79,12 +79,21 @@ public sealed class SqlServerIntegrationTests
       host.Client.CancelAsync(context.SagaId).GetAwaiter().GetResult();
       return StepResult.Success();
     };
+    StepStatus[]? storedWhileCompensating = null;
+    host.Script.Interrupt["B"] = context =>
+    {
+      // The saga is saved when compensation starts, so the interrupted step is read back from the database.
+      var stored = host.Client.GetAsync(context.SagaId).GetAwaiter().GetResult();
+      storedWhileCompensating = [.. stored!.Steps.Select(s => s.Status)];
+    };
 
     var saga = await host.RunUntilFinishedAsync(id);
 
     Assert.Equal(SagaStatus.Compensated, saga.Status);
     Assert.Equal(SagaFailureKind.Cancelled, saga.Failure?.Kind);
-    Assert.Equal(["A@1", "B@1", "undo:A@1"], host.Script.Journal);
+    Assert.Equal(["A@1", "B@1", "interrupt:B@1", "undo:A@1"], host.Script.Journal);
+    Assert.Equal([StepStatus.Succeeded, StepStatus.Interrupted], storedWhileCompensating);
+    Assert.Equal([StepStatus.Compensated, StepStatus.Compensated], saga.Steps.Select(s => s.Status));
   }
 
   [Fact]

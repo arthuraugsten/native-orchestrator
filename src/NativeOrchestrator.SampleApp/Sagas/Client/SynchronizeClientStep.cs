@@ -7,8 +7,9 @@ namespace NativeOrchestrator.SampleApp.Sagas.Client;
 /// operation ID is the step state. Compensation reverts the synchronization.
 /// </summary>
 /// <remarks>
-/// The engine compensates only steps that succeeded, so the compensation runs when a step declared after this one
-/// fails. When this step itself fails or times out, nothing is reverted.
+/// The compensation runs when a step declared after this one fails. When this step times out, or the saga is cancelled
+/// or times out while it polls, the operation is cancelled instead (<see cref="CancelOperationAsync"/>). When the
+/// operation reports a failure, nothing is reverted.
 /// </remarks>
 public sealed class SynchronizeClientStep : PollingSagaStep<ClientSagaData, string>
 {
@@ -36,6 +37,11 @@ public sealed class SynchronizeClientStep : PollingSagaStep<ClientSagaData, stri
 
     return status.ToPollResult();
   }
+
+  // Interrupted while the operation ran (the saga was cancelled or timed out, or this step timed out): revert it, as
+  // it may still finish in the external system.
+  protected override Task CancelOperationAsync(StepContext<ClientSagaData> context, string operation, CancellationToken cancellationToken) =>
+    _apiManagement.RevertAsync(operation, cancellationToken);
 
   public override async Task CompensateAsync(StepContext<ClientSagaData> context, CancellationToken cancellationToken)
   {

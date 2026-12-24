@@ -54,6 +54,59 @@ public sealed class HttpPollingSagaStepTests
     Assert.Contains(await host.Client.GetHistoryAsync(started.SagaId, TestContext.Current.CancellationToken), h => h.EventType == SagaEventType.StepRetryScheduled);
   }
 
+  [Fact]
+  public async Task Cancelling_the_saga_while_it_polls_sends_the_cancel_request_with_the_compensation_idempotency_key()
+  {
+    var carrier = new FakeCarrier { PendingChecks = int.MaxValue, CancelStatus = HttpStatusCode.NoContent };
+    await using var host = CreateHost(carrier);
+    var started = await host.Client.StartAsync("label", new TestData(), cancellationToken: TestContext.Current.CancellationToken);
+    await host.RunUntilWaitingAsync(started.SagaId);
+
+    await host.Client.CancelAsync(started.SagaId, TestContext.Current.CancellationToken);
+    var saga = await host.RunUntilFinishedAsync(started.SagaId);
+
+    Assert.Equal(SagaStatus.Compensated, saga.Status);
+    Assert.Equal(StepStatus.Compensated, saga.Steps.Single().Status);
+    Assert.Equal(("DELETE https://carrier.test/labels/1", $"{started.SagaId:N}:Label:compensate"), (carrier.Requests[^1].Request, carrier.Requests[^1].IdempotencyKey));
+  }
+
+  [Theory]
+  [InlineData(HttpStatusCode.NotFound, SagaStatus.Compensated, StepStatus.Compensated)]
+  [InlineData(HttpStatusCode.Gone, SagaStatus.Compensated, StepStatus.Compensated)]
+  [InlineData(HttpStatusCode.Conflict, SagaStatus.Failed, StepStatus.CompensationFailed)]
+  public async Task A_cancel_response_for_a_missing_operation_counts_as_cancelled_and_another_client_error_fails_the_compensation(
+    HttpStatusCode cancelStatus,
+    SagaStatus expectedSaga,
+    StepStatus expectedStep)
+  {
+    var carrier = new FakeCarrier { PendingChecks = int.MaxValue, CancelStatus = cancelStatus };
+    await using var host = CreateHost(carrier);
+    var started = await host.Client.StartAsync("label", new TestData(), cancellationToken: TestContext.Current.CancellationToken);
+    await host.RunUntilWaitingAsync(started.SagaId);
+
+    await host.Client.CancelAsync(started.SagaId, TestContext.Current.CancellationToken);
+    var saga = await host.RunUntilFinishedAsync(started.SagaId);
+
+    Assert.Equal(expectedSaga, saga.Status);
+    Assert.Equal(expectedStep, saga.Steps.Single().Status);
+    Assert.Single(carrier.Requests, r => r.Request.StartsWith("DELETE", StringComparison.Ordinal));
+  }
+
+  [Fact]
+  public async Task Without_a_cancel_request_an_interrupted_step_sends_nothing()
+  {
+    var carrier = new FakeCarrier { PendingChecks = int.MaxValue };
+    await using var host = CreateHost(carrier);
+    var started = await host.Client.StartAsync("label", new TestData(), cancellationToken: TestContext.Current.CancellationToken);
+    await host.RunUntilWaitingAsync(started.SagaId);
+
+    await host.Client.CancelAsync(started.SagaId, TestContext.Current.CancellationToken);
+    var saga = await host.RunUntilFinishedAsync(started.SagaId);
+
+    Assert.Equal(SagaStatus.Compensated, saga.Status);
+    Assert.DoesNotContain(carrier.Requests, r => r.Request.StartsWith("DELETE", StringComparison.Ordinal));
+  }
+
   private static SagaTestHost CreateHost(FakeCarrier carrier) =>
     SagaTestHost.Create(
       new SagaShape().Step("Unused"),
@@ -76,9 +129,12 @@ public sealed class HttpPollingSagaStepTests
 
   private sealed class LabelStep : HttpPollingSagaStep<TestData>
   {
-    public LabelStep(IHttpClientFactory httpClientFactory)
+    private readonly FakeCarrier _carrier;
+
+    public LabelStep(IHttpClientFactory httpClientFactory, FakeCarrier carrier)
       : base(httpClientFactory)
     {
+      _carrier = carrier;
     }
 
     protected override string ClientName => "carrier";
@@ -92,6 +148,9 @@ public sealed class HttpPollingSagaStepTests
       context.Data.Trace.Add(body!.TrackingNumber);
       return PollResult.Succeeded();
     }
+
+    protected override HttpRequestMessage? CreateCancelRequest(StepContext<TestData> context, Uri statusUri) =>
+      _carrier.CancelStatus is null ? null : new(HttpMethod.Delete, statusUri);
   }
 
   private sealed record LabelResponse(string TrackingNumber);
@@ -103,6 +162,9 @@ public sealed class HttpPollingSagaStepTests
     public int PendingChecks { get; set; }
 
     public int FailingChecks { get; set; }
+
+    /// <summary>The answer to a cancel request; <see langword="null"/> when the step sends none.</summary>
+    public HttpStatusCode? CancelStatus { get; init; }
 
     public List<(string Request, string? IdempotencyKey, DateTimeOffset At)> Requests { get; } = [];
   }
@@ -128,6 +190,10 @@ public sealed class HttpPollingSagaStepTests
       {
         response = new HttpResponseMessage(_carrier.StartStatus);
         response.Headers.Location = new Uri("/labels/1", UriKind.Relative);
+      }
+      else if (request.Method == HttpMethod.Delete)
+      {
+        response = new HttpResponseMessage(_carrier.CancelStatus!.Value);
       }
       else if (_carrier.FailingChecks > 0)
       {

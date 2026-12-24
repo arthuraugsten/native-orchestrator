@@ -16,6 +16,7 @@ public sealed class StepContext<TData>
     StepRecord step,
     TData data,
     bool isCompensation,
+    bool isInterrupted,
     ISagaSerializer serializer,
     IServiceProvider services,
     TimeProvider timeProvider)
@@ -25,6 +26,7 @@ public sealed class StepContext<TData>
     _serializer = serializer;
     Data = data;
     IsCompensation = isCompensation;
+    IsInterrupted = isInterrupted;
     Services = services;
     TimeProvider = timeProvider;
     StateJson = step.StateJson;
@@ -42,8 +44,14 @@ public sealed class StepContext<TData>
   /// <summary>The step's name.</summary>
   public string StepName => _step.Name;
 
-  /// <summary>Whether this is a call to <see cref="SagaStep{TData}.CompensateAsync"/>.</summary>
+  /// <summary>
+  /// Whether this is a call to <see cref="SagaStep{TData}.CompensateAsync"/> or
+  /// <see cref="SagaStep{TData}.CompensateInterruptedAsync"/>.
+  /// </summary>
   public bool IsCompensation { get; }
+
+  /// <summary>Whether this is a call to <see cref="SagaStep{TData}.CompensateInterruptedAsync"/>: the step was stopped while in progress.</summary>
+  public bool IsInterrupted { get; }
 
   /// <summary>Which attempt this is, from 1. It goes up after each transient failure and resets after a poll.</summary>
   public int Attempt => (IsCompensation ? _step.CompensationAttempt : _step.Attempt) + 1;

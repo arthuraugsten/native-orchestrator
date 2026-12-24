@@ -11,7 +11,8 @@ namespace NativeOrchestrator;
 /// <remarks>
 /// If a check throws, it is retried according to <see cref="RetryOptions"/>, and the operation is kept, so
 /// <see cref="StartAsync"/> doesn't run again. To fail permanently, return <see cref="PollResult.Failed"/> from a
-/// check, or throw <see cref="StepFailedException"/> from <see cref="StartAsync"/>.
+/// check, or throw <see cref="StepFailedException"/> from <see cref="StartAsync"/>. If the saga is cancelled or times
+/// out, or the step times out, while the operation runs, <see cref="CancelOperationAsync"/> is called to stop it.
 /// </remarks>
 public abstract class PollingSagaStep<TData, TOperation> : SagaStep<TData>
   where TData : class
@@ -27,6 +28,33 @@ public abstract class PollingSagaStep<TData, TOperation> : SagaStep<TData>
   /// <param name="operation">The operation <see cref="StartAsync"/> returned.</param>
   /// <param name="cancellationToken">Cancels the operation.</param>
   protected abstract Task<PollResult> CheckAsync(StepContext<TData> context, TOperation operation, CancellationToken cancellationToken);
+
+  /// <summary>
+  /// Stops or undoes the operation after the step was interrupted: the saga was cancelled or timed out, or the step
+  /// timed out, before the operation was seen to finish. It may still be running, or may have finished since the last
+  /// check. Send <see cref="StepContext{TData}.IdempotencyKey"/>, so a repeat is ignored. Throwing retries it according
+  /// to <see cref="StepOptions.CompensationRetry"/>. Does nothing by default.
+  /// </summary>
+  /// <param name="context">The step's context.</param>
+  /// <param name="operation">The operation <see cref="StartAsync"/> returned.</param>
+  /// <param name="cancellationToken">Cancels the call.</param>
+  protected virtual Task CancelOperationAsync(StepContext<TData> context, TOperation operation, CancellationToken cancellationToken) =>
+    Task.CompletedTask;
+
+  /// <summary>
+  /// Calls <see cref="CancelOperationAsync"/> with the saved operation. Does nothing if no operation was saved: the
+  /// step was interrupted before <see cref="StartAsync"/> returned, or before its result was saved.
+  /// </summary>
+  /// <param name="context">The step's context.</param>
+  /// <param name="cancellationToken">Cancels the call.</param>
+  public sealed override Task CompensateInterruptedAsync(StepContext<TData> context, CancellationToken cancellationToken)
+  {
+    ArgumentNullException.ThrowIfNull(context);
+
+    return context.TryGetState<TOperation>(out var operation)
+      ? CancelOperationAsync(context, operation, cancellationToken)
+      : Task.CompletedTask;
+  }
 
   /// <summary>Starts the operation on the first run, then checks it on each later run.</summary>
   /// <param name="context">The step's context.</param>

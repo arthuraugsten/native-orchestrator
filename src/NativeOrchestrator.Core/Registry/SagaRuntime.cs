@@ -70,7 +70,7 @@ internal sealed class SagaRuntime<TSaga, TData> : ISagaRuntime
     CancellationToken cancellationToken)
   {
     var data = _serializer.Deserialize<TData>(saga.DataJson);
-    var context = new StepContext<TData>(saga, step, data, false, _serializer, services, _timeProvider);
+    var context = new StepContext<TData>(saga, step, data, false, false, _serializer, services, _timeProvider);
     var instance = (SagaStep<TData>)definition.Factory(services, null);
     try
     {
@@ -99,11 +99,15 @@ internal sealed class SagaRuntime<TSaga, TData> : ISagaRuntime
     CancellationToken cancellationToken)
   {
     var data = _serializer.Deserialize<TData>(saga.DataJson);
-    var context = new StepContext<TData>(saga, step, data, true, _serializer, services, _timeProvider);
+    var interrupted = step.IsInterrupted();
+    var context = new StepContext<TData>(saga, step, data, true, interrupted, _serializer, services, _timeProvider);
     var instance = (SagaStep<TData>)definition.Factory(services, null);
     try
     {
-      await instance.CompensateAsync(context, cancellationToken).ConfigureAwait(false);
+      if (interrupted)
+        await instance.CompensateInterruptedAsync(context, cancellationToken).ConfigureAwait(false);
+      else
+        await instance.CompensateAsync(context, cancellationToken).ConfigureAwait(false);
 
       saga.UpdateData(_serializer.Serialize(data));
       step.UpdateState(context.StateJson);
@@ -119,7 +123,7 @@ internal sealed class SagaRuntime<TSaga, TData> : ISagaRuntime
     var data = _serializer.Deserialize<TData>(saga.DataJson);
     var context = new SagaContext<TData>(saga, data, services);
     var instance = CreateSaga(services);
-    if (saga.Status == SagaStatus.Completed)
+    if (saga.IsCompleted())
     {
       await instance.InvokeOnCompletedAsync(context, cancellationToken).ConfigureAwait(false);
       return;

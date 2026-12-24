@@ -90,6 +90,18 @@ public sealed class StepRecord
     };
   }
 
+  /// <summary>Whether the step has started and isn't finished: it is running, polling or waiting for a retry.</summary>
+  internal bool IsInProgress() => Status == StepStatus.InProgress;
+
+  /// <summary>Whether the step succeeded and isn't compensated yet.</summary>
+  internal bool IsSucceeded() => Status == StepStatus.Succeeded;
+
+  /// <summary>Whether the step was stopped while in progress and isn't compensated yet.</summary>
+  internal bool IsInterrupted() => Status == StepStatus.Interrupted;
+
+  /// <summary>Whether the step's compensation failed after all its retries.</summary>
+  internal bool IsCompensationFailed() => Status == StepStatus.CompensationFailed;
+
   internal void UpdateState(string? stateJson) => StateJson = stateJson;
 
   /// <summary>The step succeeded: it is finished and its transient failures are forgotten.</summary>
@@ -124,6 +136,14 @@ public sealed class StepRecord
   internal void Fail(string error, DateTimeOffset nowUtc)
   {
     Status = StepStatus.Failed;
+    CompletedAtUtc = nowUtc;
+    Error = error;
+  }
+
+  /// <summary>The step was stopped while in progress: it is compensated as interrupted.</summary>
+  internal void Interrupt(string error, DateTimeOffset nowUtc)
+  {
+    Status = StepStatus.Interrupted;
     CompletedAtUtc = nowUtc;
     Error = error;
   }
