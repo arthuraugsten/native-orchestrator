@@ -81,5 +81,8 @@ Content-Type: application/json
 
 { "data": {} }
 
-### Health (checks the saga database)
-GET {{host}}/health
+### Liveness: the process answers (checks nothing, so a database outage doesn't restart it)
+GET {{host}}/health/live
+
+### Readiness: the saga database can be reached (503 when it can't)
+GET {{host}}/health/ready

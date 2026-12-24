@@ -54,6 +54,40 @@ public sealed class SampleAppTests
     Assert.Equal(["Compensated", "Failed"], StepStatuses(saga));
   }
 
+  [Fact]
+  public async Task An_unreachable_database_fails_readiness_but_not_liveness()
+  {
+    // Nothing listens on port 1, so connecting fails at once; no retries, so the check answers quickly.
+    await using var app = CreateApp(
+      "Server=127.0.0.1,1;Database=unused;Connect Timeout=2;TrustServerCertificate=true",
+      ("SagaOrchestrator:SqlServer:MaxRetryCount", "0"));
+    var client = app.CreateClient();
+
+    var live = await client.GetAsync("/health/live", Token);
+    var ready = await client.GetAsync("/health/ready", Token);
+
+    Assert.Equal(HttpStatusCode.OK, live.StatusCode);
+    Assert.Equal("Healthy", await live.Content.ReadAsStringAsync(Token));
+    Assert.Equal(HttpStatusCode.ServiceUnavailable, ready.StatusCode);
+    Assert.Equal("Unhealthy", await ready.Content.ReadAsStringAsync(Token));
+  }
+
+  [Fact]
+  public async Task A_reachable_database_makes_the_app_ready_and_the_old_health_endpoint_is_gone()
+  {
+    await using var app = CreateApp(await _sqlServer.CreateDatabaseAsync());
+    var client = app.CreateClient();
+
+    var live = await client.GetAsync("/health/live", Token);
+    var ready = await client.GetAsync("/health/ready", Token);
+    var old = await client.GetAsync("/health", Token);
+
+    Assert.Equal(HttpStatusCode.OK, live.StatusCode);
+    Assert.Equal(HttpStatusCode.OK, ready.StatusCode);
+    Assert.Equal("Healthy", await ready.Content.ReadAsStringAsync(Token));
+    Assert.Equal(HttpStatusCode.NotFound, old.StatusCode);
+  }
+
   [Theory]
   [InlineData("SagaOrchestrator:LeaseRenewalInterval", "00:10:00", "SagaOrchestrator:LeaseRenewalInterval must be positive and shorter than LeaseDuration.")]
   [InlineData("SagaOrchestrator:Sagas:client:MaxDuration", "00:00:00", "Sagas:client:MaxDuration must be positive.")]

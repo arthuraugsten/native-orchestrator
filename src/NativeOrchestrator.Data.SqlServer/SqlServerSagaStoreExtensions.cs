@@ -47,12 +47,16 @@ public static class SqlServerSagaStoreExtensions
   /// </summary>
   /// <param name="builder">The health checks builder.</param>
   /// <param name="name">The health check's name.</param>
-  public static IHealthChecksBuilder AddSqlServerSagaStore(this IHealthChecksBuilder builder, string name = "saga-store")
+  /// <param name="tags">
+  /// Tags to filter the check by when mapping health endpoints, for example <c>["ready"]</c> for a readiness endpoint.
+  /// Keep it out of liveness: an unreachable database doesn't mean the process needs a restart.
+  /// </param>
+  public static IHealthChecksBuilder AddSqlServerSagaStore(this IHealthChecksBuilder builder, string name = "saga-store", IEnumerable<string>? tags = null)
   {
     ArgumentNullException.ThrowIfNull(builder);
     ArgumentException.ThrowIfNullOrWhiteSpace(name);
 
-    return builder.AddDbContextCheck<SagaDbContext>(name);
+    return builder.AddDbContextCheck<SagaDbContext>(name, tags: tags);
   }
 
   private static SagaOrchestratorBuilder AddSqlServer(SagaOrchestratorBuilder builder)
